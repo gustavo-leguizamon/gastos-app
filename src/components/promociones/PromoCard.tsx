@@ -156,7 +156,7 @@ export default function PromoCard({
             ayuda={
               promo.tipo === 'monto_fijo'
                 ? `Compras de la mínima que hacen falta en el ${cicloPropio ? 'ciclo' : 'mes'} para llegar al tope. Comprar más caro no devuelve más.`
-                : `Lo que hay que gastar en el ${cicloPropio ? 'ciclo' : 'mes'} para que el reintegro llegue justo al tope. Más no suma.`
+                : `Lo que hay que gastar en el ${cicloPropio ? 'ciclo' : 'mes'} para que el reintegro llegue justo al tope. Más no suma.${promo.compra_minima ? ' Las compras por debajo de la mínima no cuentan.' : ''}`
             }
           />
           <Dato label="Reintegrado" valor={fmtARS(p.reintegrado)} color="success.main" />
@@ -238,7 +238,7 @@ export default function PromoCard({
             ? <><CheckCircleIcon sx={{ fontSize: 18 }} /> Tope alcanzado: no hace falta gastar más acá.</>
             : promo.tipo === 'monto_fijo'
               ? <>Para el reintegro máximo, {textoFaltaTope(promo, p)}{p.compras_validas ? ` (llevás ${p.compras_validas} ${p.compras_validas === 1 ? 'compra válida' : 'compras válidas'})` : ''}.</>
-              : <>Te faltan gastar <b>{fmtARS(p.gasto_restante)}</b> para el reintegro máximo.</>}
+              : <>Te faltan gastar <b>{fmtARS(p.gasto_restante)}</b> para el reintegro máximo{promo.compra_minima ? ` (sólo cuentan compras de al menos ${fmtARS(promo.compra_minima)})` : ''}.</>}
         </Typography>
 
         {!vinculada && (
