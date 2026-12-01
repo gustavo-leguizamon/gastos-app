@@ -166,6 +166,28 @@ describe('computeResumen — pagar_hoy', () => {
     )
     expect(r.pagar_hoy).toBe(0)
   })
+
+  it('no cuenta gastos sin confirmar (ni en pagar_hoy ni en total_vencido), aunque sumen al total', () => {
+    const r = computeResumen(
+      [
+        makeGasto({
+          esTarjeta: true, confirmado: false, fechaVencimiento: TODAY,
+          items: [{ conceptoId: 30, monto: 1000, incluyeEnTotal: true, incluyeEnVencimiento: false, fecha: TODAY }],
+        }),
+        makeGasto({
+          confirmado: false,
+          items: [
+            { conceptoId: 31, monto: 200, incluyeEnTotal: true, incluyeEnVencimiento: true, fecha: TODAY },
+            { conceptoId: 32, monto: 300, incluyeEnTotal: true, incluyeEnVencimiento: true, fecha: '2026-06-01' },
+          ],
+        }),
+      ],
+      [], SETTINGS_DEFAULT, TODAY,
+    )
+    expect(r.pagar_hoy).toBe(0)
+    expect(r.total_vencido).toBe(0)
+    expect(r.total_gastos).toBe(1500)
+  })
 })
 
 describe('computeResumen — total_vencido', () => {
