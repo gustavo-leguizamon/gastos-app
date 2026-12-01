@@ -102,14 +102,11 @@ export default function AsociarGastosDialog({ promo, mes, anio, onClose, onSaved
     }
   }
 
-  const fijo = promo.tipo === 'monto_fijo'
   const regla = reglaDeRespuesta(promo)
   const elegidos = items?.filter(c => marcados.has(c.id)) ?? []
   const total = elegidos.reduce((s, c) => s + c.total_ars, 0)
   // Sin topear, igual que antes: es lo que generan los marcados, el tope lo aplica la card.
-  const reintegroEstimado = fijo
-    ? elegidos.reduce((s, c) => s + reintegroDeCompra(regla, c.total_ars), 0)
-    : (total * promo.porcentaje) / 100
+  const reintegroEstimado = elegidos.reduce((s, c) => s + reintegroDeCompra(regla, c.total_ars), 0)
 
   return (
     <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
@@ -138,7 +135,7 @@ export default function AsociarGastosDialog({ promo, mes, anio, onClose, onSaved
                 {c.fecha_vencimiento.split('-').reverse().join('/')} · {c.descripcion}
                 {c.tarjeta_nombre ? ` · ${c.tarjeta_nombre}` : c.tipo_pago === 'D' ? ' · Débito / Efectivo' : ''}
               </Typography>
-              {fijo && reintegroDeCompra(regla, c.total_ars) === 0 && (
+              {c.total_ars > 0 && reintegroDeCompra(regla, c.total_ars) === 0 && (
                 <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
                   No llega a la compra mínima: no suma reintegro
                 </Typography>

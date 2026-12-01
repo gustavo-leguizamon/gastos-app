@@ -39,7 +39,6 @@ export default function UsoPromoDialog({ promo, fechaInicial, onClose, onSaved }
   if (!promo) return null
 
   const montoNum = Number(monto.replace(',', '.'))
-  const fijo = promo.tipo === 'monto_fijo'
   const reintegro = montoNum > 0 ? reintegroDeCompra(reglaDeRespuesta(promo), montoNum) : 0
 
   const submit = async () => {
@@ -71,7 +70,7 @@ export default function UsoPromoDialog({ promo, fechaInicial, onClose, onSaved }
             label="Monto gastado ($)" size="small" fullWidth autoFocus value={monto}
             onChange={e => setMonto(e.target.value)} inputProps={{ inputMode: 'decimal' }}
           />
-          {fijo && montoNum > 0 && reintegro === 0 && (
+          {montoNum > 0 && reintegro === 0 && (
             <Typography variant="body2" color="warning.main">
               No llega a la compra mínima ({textoReintegro(promo)}): este uso no suma reintegro.
             </Typography>

@@ -489,7 +489,7 @@ model Promocion {
   topeMensual    Float
   /// Monto fijo: lo que se reintegra por cada compra válida (null en porcentaje).
   montoReintegro Float?
-  /// Monto fijo: lo mínimo que tiene que tener cada compra (null = cualquiera).
+  /// Lo mínimo que tiene que tener cada compra para sumar, en los dos tipos (null = cualquiera).
   compraMinima   Float?
   dias           Int[]
   efectivo       Boolean  @default(false)
