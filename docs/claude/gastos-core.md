@@ -341,9 +341,9 @@ El "qué" de un gasto/sub-item (Netflix, Luz, Expensas) es una **entidad** `Conc
 
 `VencimientosHoyAlert` (`src/components/gastos/VencimientosHoyAlert.tsx`) — montado al inicio de `gastos/page.tsx`. En `useEffect` (una sola vez por mount) hace `GET /api/gastos?mes=<hoy>&anio=<hoy>` y arma la lista de vencimientos del día con **la misma lógica que `pagar_hoy` en `/api/resumen`**:
 
-- Se saltea el gasto si `!confirmado && items.length === 0` (mismo criterio que `computeResumen`).
+- **Sólo vencen los gastos confirmados**: se saltea todo gasto con `!confirmado`, tenga o no sub-items (un resumen de tarjeta copiado del mes anterior, sin confirmar, es una estimación y no entra). Mismo criterio en `computeResumen` (`pagar_hoy` y `total_vencido`) y en el push diario; el gasto sin confirmar sí sigue sumando a los totales del mes.
 - Reparte con `vencePorGasto(g.es_tarjeta, items.length)`:
-  - **Vence por gasto** (sin sub-items o `es_tarjeta`): entra como entrada principal si `g.fecha_vencimiento === today` y el restante > 0. El restante se calcula igual que en el resumen: `total_ars` si está confirmado, o la suma de sub-items con `incluye_en_total` si no, menos `total_pagado`.
+  - **Vence por gasto** (sin sub-items o `es_tarjeta`): entra como entrada principal si `g.fecha_vencimiento === today` y el restante > 0. El restante es `total_ars − total_pagado`.
   - **Vence por sub-items**: se recorren sus `items` y entran como sub-item los que tengan `incluye_en_vencimiento = true && fecha === today` (sin importar el `fecha_vencimiento` del gasto padre).
 
 Si hay matches abre `Dialog` con la lista (sub-items con `SubdirectoryArrowRightIcon` y caption del padre) y total. Se monta cada navegación a `/gastos`, sin localStorage ni dismissal persistente.

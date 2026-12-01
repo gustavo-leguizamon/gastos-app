@@ -212,6 +212,10 @@ export function computeResumen(
     if (g.tipoPago === 'C') total_tarjetas += totalArs
     // Débito/efectivo — la plata que sale de la cuenta. Es la base del ahorro del mes.
     if (g.tipoPago === 'D') total_debito += totalArs
+    // Sólo vencen los gastos confirmados: uno sin confirmar es una estimación (p. ej. el
+    // resumen de tarjeta copiado del mes anterior), no plata que haya que pagar hoy.
+    // Sigue sumando a los totales de arriba; sólo queda fuera de pagar_hoy/total_vencido.
+    if (!g.confirmado) continue
     if (vencePorGasto(g.esTarjeta, g.items.length)) {
       // Gasto sin sub-items (o resumen de tarjeta): vence por su propia fechaVencimiento.
       if (g.fechaVencimiento === today) pagar_hoy += restante
