@@ -3,7 +3,6 @@
 // diaria (`/api/cron/vencimientos`). Viven acá para que no se desincronicen y para
 // poder testearlas sin Prisma/React.
 
-import { sumItemsTotal } from './subitems-total'
 import { diasEntre } from './fechas'
 
 /**
@@ -75,11 +74,11 @@ export interface VencimientoHoy {
  *
  * Sigue la misma regla de reparto que `pagar_hoy` en `computeResumen`:
  * - Si el gasto {@link vencePorGasto} (sin sub-items o resumen de tarjeta), vence por su
- *   propia `fecha_vencimiento` y aporta su **restante** — si no está confirmado el total
- *   sale de la suma de sub-items en vez de `total_ars`.
+ *   propia `fecha_vencimiento` y aporta su **restante**.
  * - Si no, sólo cuentan los sub-items marcados `incluye_en_vencimiento`.
  *
- * Los gastos sin confirmar y sin sub-items se ignoran (no hay monto en el que confiar).
+ * Los gastos **sin confirmar** se ignoran siempre (tengan o no sub-items): su monto es una
+ * estimación, no algo que haya que pagar.
  *
  * **Asimetría deliberada en los sub-items vencidos:** un sub-item no tiene estado de pago
  * propio (son display-only), así que el único indicio disponible es el restante del gasto
@@ -103,11 +102,12 @@ export function vencimientosPendientes(
 
   for (const g of gastos ?? []) {
     const items = g.items ?? []
-    if (!g.confirmado && items.length === 0) continue
+    // Sólo vencen los gastos confirmados (igual que `pagar_hoy`): uno sin confirmar es una
+    // estimación — p. ej. el resumen de tarjeta copiado — y no es plata a pagar todavía.
+    if (!g.confirmado) continue
 
     if (vencePorGasto(g.es_tarjeta, items.length)) {
-      const totalArs = g.confirmado ? g.total_ars : sumItemsTotal(items)
-      const restante = Math.round((totalArs - g.total_pagado) * 100) / 100
+      const restante = Math.round((g.total_ars - g.total_pagado) * 100) / 100
       if (g.fecha_vencimiento <= today && restante > 0) {
         push({
           key: `g-${g.id}`,
@@ -119,8 +119,7 @@ export function vencimientosPendientes(
         })
       }
     } else {
-      const totalArs = g.confirmado ? g.total_ars : sumItemsTotal(items)
-      const restanteParent = Math.round((totalArs - g.total_pagado) * 100) / 100
+      const restanteParent = Math.round((g.total_ars - g.total_pagado) * 100) / 100
       for (const it of items) {
         if (!it.incluye_en_vencimiento || !it.fecha || it.fecha > today) continue
         // Ver la asimetría documentada arriba: los pasados exigen que el padre siga con saldo.

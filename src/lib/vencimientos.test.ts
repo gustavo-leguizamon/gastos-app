@@ -71,18 +71,22 @@ describe('vencimientosDelDia', () => {
     expect(vencimientosDelDia([gasto({ confirmado: false })], HOY)).toEqual([])
   })
 
-  it('sin confirmar toma el total de los sub-items que incluyen en total', () => {
-    const out = vencimientosDelDia([gasto({
+  it('sin confirmar no vence aunque tenga sub-items (resumen de tarjeta copiado)', () => {
+    const out = vencimientosPendientes([gasto({
       confirmado: false,
-      es_tarjeta: true, // vence por sí mismo aunque tenga sub-items
-      total_ars: 99999,
-      items: [
-        item({ id: 11, monto: 700, incluye_en_vencimiento: false }),
-        item({ id: 12, monto: 500, incluye_en_total: false, incluye_en_vencimiento: false }),
-      ],
+      es_tarjeta: true,
+      fecha_vencimiento: '2026-08-10', // también vencido: tampoco cuenta
+      items: [item({ id: 11, monto: 700, incluye_en_vencimiento: false })],
     })], HOY)
-    expect(out).toHaveLength(1)
-    expect(out[0].monto).toBe(700)
+    expect(out).toEqual([])
+  })
+
+  it('sin confirmar no aporta sus sub-items de vencimiento', () => {
+    const out = vencimientosPendientes([gasto({
+      confirmado: false,
+      items: [item({ id: 11, monto: 300 }), item({ id: 12, monto: 400, fecha: '2026-08-01' })],
+    })], HOY)
+    expect(out).toEqual([])
   })
 
   it('con sub-items sólo cuenta los marcados incluye_en_vencimiento con fecha de hoy', () => {
