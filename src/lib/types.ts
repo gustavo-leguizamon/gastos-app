@@ -558,6 +558,7 @@ export interface Promocion {
   porcentaje: number
   tope_mensual: number
   monto_reintegro: number | null
+  /** Lo mínimo que tiene que tener cada compra para sumar (los dos tipos). `null` = cualquiera. */
   compra_minima: number | null
   /** 0 = lunes … 6 = domingo. */
   dias: number[]

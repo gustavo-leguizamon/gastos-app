@@ -131,7 +131,7 @@ export default function PromocionDialog({ open, onClose, onSaved, editando, tarj
     if (!lugar.trim()) return toast.error('Poné el lugar de la promo')
     if (!fijo && !(pct > 0 && pct <= 100)) return toast.error('El porcentaje debe estar entre 0 y 100')
     if (fijo && !(montoNum > 0)) return toast.error('Poné cuánto te reintegran por compra')
-    if (fijo && !(minimaNum >= 0)) return toast.error('La compra mínima no puede ser negativa')
+    if (!(minimaNum >= 0)) return toast.error('La compra mínima no puede ser negativa')
     if (!(topeNum > 0)) return toast.error('El tope mensual debe ser mayor a 0')
     if (dias.length === 0) return toast.error('Elegí al menos un día')
     if (tarjetaIds.length === 0 && !efectivo) return toast.error('Elegí al menos un medio de pago')
@@ -154,7 +154,7 @@ export default function PromocionDialog({ open, onClose, onSaved, editando, tarj
           porcentaje: fijo ? null : pct,
           tope_mensual: fijo && !tope.trim() ? null : topeNum,
           monto_reintegro: fijo ? montoNum : null,
-          compra_minima: fijo && minimaNum > 0 ? minimaNum : null,
+          compra_minima: minimaNum > 0 ? minimaNum : null,
           dias,
           tarjeta_ids: tarjetaIds,
           efectivo,
@@ -213,10 +213,14 @@ export default function PromocionDialog({ open, onClose, onSaved, editando, tarj
               />
             </Box>
           ) : (
-            <Box sx={{ display: 'flex', gap: 2 }}>
+            <Box sx={{ display: 'flex', gap: 2, flexWrap: { xs: 'wrap', sm: 'nowrap' } }}>
               <AppTextField
                 label="Reintegro %" size="small" fullWidth value={porcentaje}
                 onChange={e => setPorcentaje(e.target.value)} inputProps={{ inputMode: 'decimal' }}
+              />
+              <AppTextField
+                label="Compra mínima ($, opcional)" size="small" fullWidth value={compraMinima}
+                onChange={e => setCompraMinima(e.target.value)} inputProps={{ inputMode: 'decimal' }}
               />
               <AppTextField
                 label="Tope por mes ($)" size="small" fullWidth value={tope}
@@ -227,7 +231,8 @@ export default function PromocionDialog({ open, onClose, onSaved, editando, tarj
 
           {gastoMinimo != null && (
             <Typography variant="body2" color="text.secondary" sx={{ mt: -1 }}>
-              Para aprovechar el tope completo tenés que gastar <b>{fmtARS(gastoMinimo)}</b> en el mes.
+              Para aprovechar el tope completo tenés que gastar <b>{fmtARS(gastoMinimo)}</b> en el mes
+              {minimaNum > 0 ? <>, en compras de al menos <b>{fmtARS(minimaNum)}</b></> : ''}.
             </Typography>
           )}
           {comprasTope != null && (

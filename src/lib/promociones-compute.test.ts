@@ -762,9 +762,9 @@ describe('promos de monto fijo', () => {
     expect(parsePromocionBody(bodyOk({ tipo: 'otro' }))).toBeNull()
   })
 
-  it('parsePromocionBody: sin tipo es porcentaje y descarta monto/mínima', () => {
+  it('parsePromocionBody: sin tipo es porcentaje, descarta el monto y conserva la mínima', () => {
     expect(parsePromocionBody(bodyOk({ monto_reintegro: 5000, compra_minima: 100 }))).toMatchObject({
-      tipo: 'porcentaje', porcentaje: 20, montoReintegro: null, compraMinima: null,
+      tipo: 'porcentaje', porcentaje: 20, montoReintegro: null, compraMinima: 100,
     })
   })
 
@@ -842,5 +842,64 @@ describe('promos de monto fijo', () => {
   it('reglaDeRespuesta mapea la respuesta de la API a la regla', () => {
     expect(reglaDeRespuesta({ tipo: 'monto_fijo', porcentaje: 0, tope_mensual: 15000, monto_reintegro: 5000, compra_minima: 20000 }))
       .toEqual(promo)
+  })
+})
+
+describe('promos de porcentaje con compra mínima', () => {
+  // 20% en compras desde $10.000, tope $5.000 (gasto mínimo $25.000).
+  const promo = { tipo: 'porcentaje', porcentaje: 20, topeMensual: 5000, montoReintegro: null, compraMinima: 10000 }
+  const plano = (t: string) => t.replace(/\s/g, ' ')
+
+  it('parsePromocionBody: mínima opcional (vacía o 0 = cualquiera), negativa inválida', () => {
+    expect(parsePromocionBody(bodyOk({ compra_minima: 10000 }))).toMatchObject({ tipo: 'porcentaje', compraMinima: 10000 })
+    expect(parsePromocionBody(bodyOk({ compra_minima: '' }))).toMatchObject({ compraMinima: null })
+    expect(parsePromocionBody(bodyOk({ compra_minima: 0 }))).toMatchObject({ compraMinima: null })
+    expect(parsePromocionBody(bodyOk({ compra_minima: -1 }))).toBeNull()
+  })
+
+  it('reintegroDeCompra: el % si la compra llega a la mínima (inclusive), 0 si no', () => {
+    expect(reintegroDeCompra(promo, 10000)).toBe(2000)
+    expect(reintegroDeCompra(promo, 30000)).toBe(6000)
+    expect(reintegroDeCompra(promo, 9999.99)).toBe(0)
+    expect(reintegroDeCompra(promo, -20000)).toBe(0)
+  })
+
+  it('progresoPromocion: sólo suman las compras que llegan a la mínima, una por una', () => {
+    // 8.000 + 8.000 no cuentan; sólo los 12.000.
+    expect(progresoPromocion(promo, 28000, 0, [8000, 8000, 12000])).toMatchObject({
+      estado: 'en_curso', consumo: 28000, reintegrado: 2400, disponible: 2600,
+      gasto_minimo: 25000, gasto_restante: 13000, compras_validas: null,
+    })
+    expect(progresoPromocion(promo, 16000, 0, [8000, 8000])).toMatchObject({
+      estado: 'sin_uso', reintegrado: 0, gasto_restante: 25000,
+    })
+    expect(progresoPromocion(promo, 30000, 0, [30000])).toMatchObject({
+      estado: 'tope_alcanzado', reintegrado: 5000, gasto_restante: 0,
+    })
+  })
+
+  it('progresoPromocion: lo que falta nunca es menos que una compra mínima', () => {
+    // Faltan $3.000 para el tope, pero hay que hacerlos en una compra de al menos $10.000.
+    expect(progresoPromocion(promo, 22000, 0, [22000])).toMatchObject({ reintegrado: 4400, gasto_restante: 10000 })
+    // Una mínima mayor que el gasto que agota el tope manda en el gasto mínimo.
+    expect(progresoPromocion({ ...promo, compraMinima: 40000 }, 0, 0, [])).toMatchObject({ gasto_minimo: 40000, gasto_restante: 40000 })
+  })
+
+  it('sin mínima se mantiene el consumo del ciclo (con devoluciones)', () => {
+    expect(progresoPromocion({ ...promo, compraMinima: null }, 20000, -5000, [20000, -5000])).toMatchObject({
+      reintegrado: 3000, gasto_restante: 10000,
+    })
+  })
+
+  it('lotesPromocion respeta la mínima', () => {
+    const g = (total: number) => ({ promocionId: 1, mes: 11, anio: 2026, promocionFecha: null, totalMoneda: total, tipoCambio: 1 })
+    const lotes = lotesPromocion({ id: 1, ...promo }, [g(15000), g(5000)], [], [])
+    expect(lotes.map(l => l.monto)).toEqual([3000])
+  })
+
+  it('textos: reintegro y lo que falta con mínima', () => {
+    const resp = { tipo: 'porcentaje', porcentaje: 20, compra_minima: 10000 }
+    expect(plano(textoReintegro(resp))).toBe('20% desde $ 10.000')
+    expect(plano(textoFaltaTope(resp, { gasto_restante: 13000 }))).toBe('gastando $ 13.000 más en compras de al menos $ 10.000')
   })
 })

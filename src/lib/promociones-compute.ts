@@ -43,7 +43,8 @@ export function coincideModalidad(promo: { modalidad?: string | null }, filtro: 
 
 /**
  * Cómo se calcula el reintegro:
- * - `porcentaje`: un % de lo gastado en el ciclo, hasta el tope.
+ * - `porcentaje`: un % de lo gastado en el ciclo, hasta el tope. Con `compraMinima`, sólo cuentan
+ *   las compras que llegan a la mínima (cada una por separado, no la suma del ciclo).
  * - `monto_fijo`: un monto fijo por **cada compra** que llegue a la compra mínima ("$5.000 de
  *   reintegro en compras desde $20.000"), hasta el tope. Una compra que no llega no suma nada.
  */
@@ -66,12 +67,20 @@ export function esMontoFijo(promo: { tipo?: string | null }): boolean {
 /**
  * Reintegro **sin topear** que genera una compra de `monto` (ARS). En una promo por porcentaje es
  * `monto × %` (lineal, así que sumar compras o sumar reintegros da lo mismo); en una de monto fijo
- * es el monto fijo si la compra llega a la mínima (tolerancia de medio centavo) y 0 si no.
+ * es el monto fijo. En los dos tipos, una compra que no llega a la mínima (tolerancia de medio
+ * centavo) devuelve 0.
  */
 export function reintegroDeCompra(promo: ReglaReintegro, monto: number): number {
-  if (!esMontoFijo(promo)) return r2((monto * promo.porcentaje) / 100)
-  if (!(monto > 0)) return 0
-  return monto >= (promo.compraMinima ?? 0) - 0.005 ? r2(promo.montoReintegro ?? 0) : 0
+  if (!esMontoFijo(promo)) {
+    if (promo.compraMinima && !llegaAMinima(promo, monto)) return 0
+    return r2((monto * promo.porcentaje) / 100)
+  }
+  return llegaAMinima(promo, monto) ? r2(promo.montoReintegro ?? 0) : 0
+}
+
+/** Si una compra llega a la compra mínima de la promo (sin mínima = cualquier compra positiva). */
+export function llegaAMinima(promo: { compraMinima?: number | null }, monto: number): boolean {
+  return monto > 0 && monto >= (promo.compraMinima ?? 0) - 0.005
 }
 
 /** La regla de reintegro de una promo tal como la devuelve la API (snake_case), para `reintegroDeCompra` en el cliente. */
@@ -91,23 +100,23 @@ export function reglaDeRespuesta(promo: {
   }
 }
 
-/** Cuánto devuelve la promo, para mostrar: `"20%"` o `"$ 5.000 desde $ 20.000"`. */
+/** Cuánto devuelve la promo, para mostrar: `"20%"`, `"20% desde $ 20.000"` o `"$ 5.000 desde $ 20.000"`. */
 export function textoReintegro(promo: {
   tipo?: string | null
   porcentaje: number
   monto_reintegro?: number | null
   compra_minima?: number | null
 }): string {
-  if (promo.tipo !== 'monto_fijo') return `${promo.porcentaje}%`
   const fmt = (n: number) =>
     new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS', maximumFractionDigits: 0 }).format(n)
-  const monto = fmt(promo.monto_reintegro ?? 0)
+  const monto = promo.tipo !== 'monto_fijo' ? `${promo.porcentaje}%` : fmt(promo.monto_reintegro ?? 0)
   return promo.compra_minima ? `${monto} desde ${fmt(promo.compra_minima)}` : monto
 }
 
 /**
  * Lo que falta para el tope, para mostrar después de "Podés recuperar $X · ": en porcentaje
- * `"gastando $ 30.000 más"`; en monto fijo `"con 2 compras más de al menos $ 20.000"`.
+ * `"gastando $ 30.000 más"` (con mínima, `"… en compras de al menos $ 20.000"`); en monto fijo
+ * `"con 2 compras más de al menos $ 20.000"`.
  */
 export function textoFaltaTope(
   promo: { tipo?: string | null; compra_minima?: number | null },
@@ -115,7 +124,10 @@ export function textoFaltaTope(
 ): string {
   const fmt = (n: number) =>
     new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS', maximumFractionDigits: 0 }).format(n)
-  if (promo.tipo !== 'monto_fijo') return `gastando ${fmt(progreso.gasto_restante)} más`
+  if (promo.tipo !== 'monto_fijo') {
+    const enCompras = promo.compra_minima ? ` en compras de al menos ${fmt(promo.compra_minima)}` : ''
+    return `gastando ${fmt(progreso.gasto_restante)} más${enCompras}`
+  }
   const n = progreso.compras_restantes ?? 0
   const minima = promo.compra_minima ? ` de al menos ${fmt(promo.compra_minima)}` : ''
   return `con ${n} ${n === 1 ? 'compra' : 'compras'} más${minima}`
@@ -132,7 +144,7 @@ export interface PromocionData {
   topeMensual: number
   /** Sólo en monto fijo (`null` en porcentaje). */
   montoReintegro: number | null
-  /** Sólo en monto fijo: lo mínimo que tiene que tener cada compra. `null` = cualquier compra. */
+  /** Lo mínimo que tiene que tener cada compra para sumar (en los dos tipos). `null` = cualquier compra. */
   compraMinima: number | null
   dias: number[]
   tarjetaIds: number[]
@@ -162,10 +174,11 @@ function parseFechaOpcional(v: unknown): string | null | false {
  * Valida y normaliza el body de alta/edición de una promoción (snake_case → camelCase).
  * Devuelve `null` si es inválido, para que la route responda 400 sin tocar la DB.
  *
- * Reglas: lugar no vacío; `tipo` `porcentaje` (default) o `monto_fijo`. En porcentaje, % en
+ * Reglas: lugar no vacío; `tipo` `porcentaje` (default) o `monto_fijo`. En los dos,
+ * `compra_minima` opcional `>= 0` (vacía o 0 = cualquier compra). En porcentaje, % en
  * `(0, 100]` y tope mensual `> 0` (la cuenta de "cuánto hay que gastar para llegar al tope"
- * divide por el porcentaje y no tiene sentido sin tope). En monto fijo, `monto_reintegro > 0`,
- * `compra_minima` opcional `>= 0` (vacía o 0 = cualquier compra) y tope opcional: sin tope vale
+ * divide por el porcentaje y no tiene sentido sin tope). En monto fijo, `monto_reintegro > 0`
+ * y tope opcional: sin tope vale
  * `monto_reintegro` (un solo reintegro por ciclo); el porcentaje se guarda en 0;
  * al menos un día; al menos un medio de pago — una promo sin tarjetas ni efectivo no
  * aplicaría nunca; y, si hay vigencia, fechas válidas con `hasta >= desde`.
@@ -190,10 +203,10 @@ export function parsePromocionBody(body: any): PromocionData | null {
   } else {
     montoReintegro = Number(body.monto_reintegro)
     if (!Number.isFinite(montoReintegro) || montoReintegro <= 0) return null
-    compraMinima = vacio(body.compra_minima) ? null : Number(body.compra_minima)
-    if (compraMinima != null && (!Number.isFinite(compraMinima) || compraMinima < 0)) return null
-    if (compraMinima === 0) compraMinima = null
   }
+  compraMinima = vacio(body.compra_minima) ? null : Number(body.compra_minima)
+  if (compraMinima != null && (!Number.isFinite(compraMinima) || compraMinima < 0)) return null
+  if (compraMinima === 0) compraMinima = null
 
   // En monto fijo el tope es opcional: sin tope = un solo reintegro por ciclo.
   const topeMensual = tipo === 'monto_fijo' && vacio(body.tope_mensual) ? (montoReintegro as number) : Number(body.tope_mensual)
@@ -828,6 +841,9 @@ export interface ProgresoPromocion {
  *   sobre la mesa; gastar más no suma. Es la cifra para decidir cuánto comprar.
  * - Un consumo negativo (más devoluciones que compras) se toma como 0: no hay reintegro
  *   negativo.
+ * - Con `compraMinima`, el consumo que cuenta es la suma de las `compras` que llegan a la mínima
+ *   (una compra chica no suma nada) y `gasto_restante` nunca baja de la mínima: lo que falta hay
+ *   que gastarlo en al menos una compra que llegue.
  *
  * En una promo de **monto fijo** (`compras` = el monto de cada compra del ciclo):
  * - `reintegrado = min(compras que llegan a la mínima × monto fijo, tope)`.
@@ -843,9 +859,14 @@ export function progresoPromocion(
 ): ProgresoPromocion {
   const consumo = r2(consumoAuto + consumoManual)
   if (esMontoFijo(promo)) return progresoMontoFijo(promo, consumoAuto, consumoManual, consumo, compras)
-  const base = Math.max(0, consumo)
+  const minima = promo.compraMinima ?? 0
+  // Con compra mínima sólo suman las compras que llegan a ella, una por una; sin mínima, el consumo
+  // del ciclo (que puede incluir devoluciones).
+  const base = minima > 0
+    ? r2(compras.filter(c => llegaAMinima(promo, c)).reduce((s, c) => s + c, 0))
+    : Math.max(0, consumo)
   const tasa = promo.porcentaje / 100
-  const gastoMinimo = r2(promo.topeMensual / tasa)
+  const gastoMinimo = r2(Math.max(promo.topeMensual / tasa, minima))
   const reintegrado = r2(Math.min(base * tasa, promo.topeMensual))
   const disponible = r2(Math.max(0, promo.topeMensual - reintegrado))
   const alcanzado = base * tasa >= promo.topeMensual - 0.005
@@ -855,7 +876,8 @@ export function progresoPromocion(
     consumo_manual: r2(consumoManual),
     consumo,
     gasto_minimo: gastoMinimo,
-    gasto_restante: alcanzado ? 0 : r2(Math.max(0, gastoMinimo - base)),
+    // Lo que falta se gasta en al menos una compra, que tiene que llegar a la mínima.
+    gasto_restante: alcanzado ? 0 : r2(Math.max(gastoMinimo - base, minima)),
     reintegrado,
     disponible: alcanzado ? 0 : disponible,
     pct_tope: Math.min(100, Math.max(0, Math.round((reintegrado / promo.topeMensual) * 100))),
