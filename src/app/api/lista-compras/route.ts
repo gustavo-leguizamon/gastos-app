@@ -1,9 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
-import { antesDe, INCLUDE_ITEM, resolveArticulo } from '@/lib/lista-compras-db'
-import { parseItemBody, referenciaDe, toItemResponse, totalesLista } from '@/lib/lista-compras-compute'
+import { antesDe, historialConsumo, INCLUDE_ITEM, resolveArticulo } from '@/lib/lista-compras-db'
+import { consumoDeArticulo, parseItemBody, referenciaDe, toItemResponse, totalesLista } from '@/lib/lista-compras-compute'
 
-/** Lista del mes con, por línea, el último precio al que se compró el artículo antes de este mes. */
+/**
+ * Lista del mes con, por línea, el último precio al que se compró el artículo antes de este mes y
+ * la cantidad sugerida según lo que se usó los meses anteriores (sobrantes).
+ */
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url)
   const mes = Number(searchParams.get('mes'))
@@ -26,8 +29,14 @@ export async function GET(req: NextRequest) {
       })
     : []
 
+  const consumo = await historialConsumo(prisma, filas.map((f) => f.articuloId), mes, anio)
+
   const items = filas.map((f) =>
-    toItemResponse(f, referenciaDe(historico.filter((h) => h.articuloId === f.articuloId), { mes, anio })),
+    toItemResponse(
+      f,
+      referenciaDe(historico.filter((h) => h.articuloId === f.articuloId), { mes, anio }),
+      consumoDeArticulo(consumo.get(f.articuloId) ?? [], { mes, anio }),
+    ),
   )
   return NextResponse.json({ mes, anio, items, totales: totalesLista(items) })
 }

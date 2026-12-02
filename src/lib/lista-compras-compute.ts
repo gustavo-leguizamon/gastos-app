@@ -61,20 +61,27 @@ export interface CompraBody {
   /** null = no se anotó el precio de esta compra. */
   precioUnitario: number | null
   fecha: string
+  /** Lo que sobró del mes anterior (no es una compra): sin precio y admite 0. */
+  remanente: boolean
 }
 
 /**
- * Alta/edición de una compra: `{ cantidad > 0, precio_unitario?, fecha }`. La fecha la manda el
- * cliente (fecha local, no la UTC del server) y es obligatoria.
+ * Alta/edición de una compra: `{ cantidad > 0, precio_unitario?, fecha, remanente? }`. La fecha la
+ * manda el cliente (fecha local, no la UTC del server) y es obligatoria.
+ *
+ * Con `remanente: true` (lo que sobró del mes anterior) la cantidad puede ser **0** —"no sobró
+ * nada" es un dato, y distinto de no haberlo cargado— y el precio se descarta: ya se pagó el mes
+ * pasado, no es plata de este mes.
  */
 export function parseCompraBody(body: any): CompraBody | null {
   if (!body || typeof body !== 'object') return null
+  const remanente = body.remanente === true
   const cantidad = Number(body.cantidad)
-  if (!Number.isFinite(cantidad) || cantidad <= 0) return null
-  const precioUnitario = parsePrecio(body.precio_unitario)
+  if (!Number.isFinite(cantidad) || cantidad < 0 || (!remanente && cantidad === 0)) return null
+  const precioUnitario = remanente ? null : parsePrecio(body.precio_unitario)
   if (precioUnitario === undefined) return null
   if (!fechaValida(body.fecha)) return null
-  return { cantidad, precioUnitario, fecha: body.fecha }
+  return { cantidad, precioUnitario, fecha: body.fecha, remanente }
 }
 
 export interface CompraResponse {
@@ -82,10 +89,12 @@ export interface CompraResponse {
   cantidad: number
   precio_unitario: number | null
   fecha: string
+  /** Lo que sobró del mes anterior (ver `CompraBody.remanente`). */
+  remanente: boolean
 }
 
 export function toCompraResponse(row: any): CompraResponse {
-  return { id: row.id, cantidad: row.cantidad, precio_unitario: row.precioUnitario ?? null, fecha: row.fecha }
+  return { id: row.id, cantidad: row.cantidad, precio_unitario: row.precioUnitario ?? null, fecha: row.fecha, remanente: !!row.remanente }
 }
 
 /**
@@ -515,6 +524,154 @@ export function variacionPrecio(precio: number | null, referencia: number | null
   return ((precio - referencia) / referencia) * 100
 }
 
+// ─── Sobrantes y consumo real ────────────────────────────────────────────────────────────────
+//
+// Al empezar el mes se carga lo que sobró del anterior como una compra `remanente`. Con eso se
+// sabe cuánto se **usó de verdad** el mes anterior —lo que se tuvo (sobrante previo + compras)
+// menos lo que sobró al final— y se puede sugerir cuánto pedir, en vez de repetir "Necesito".
+
+/** Lo que sobró del mes anterior según las compras de una línea; `null` si no se cargó (≠ 0, "no sobró nada"). */
+export function remanenteDeCompras(compras: { cantidad: number; remanente?: boolean }[]): number | null {
+  const rem = compras.filter((c) => c.remanente)
+  return rem.length ? Math.round(rem.reduce((s, c) => s + c.cantidad, 0) * 1e6) / 1e6 : null
+}
+
+/**
+ * Lo que sobró del mes anterior en una línea. Se carga de dos maneras: como compras marcadas
+ * `remanente`, o a mano en "Llevo" **antes de registrar compras** (una línea sin compras con algo
+ * llevado: lo llevado a mano es el sobrante). `null` = no se cargó.
+ */
+export function remanenteDeLinea(linea: {
+  cantidadComprada: number
+  compras?: { cantidad: number; remanente?: boolean }[]
+}): number | null {
+  const compras = linea.compras ?? []
+  if (!compras.length) return linea.cantidadComprada > EPS ? linea.cantidadComprada : null
+  return remanenteDeCompras(compras)
+}
+
+/** Una línea del histórico de un artículo, lo que hace falta para medir el consumo. */
+export interface LineaHistorial {
+  mes: number
+  anio: number
+  /** Lo que se pidió ("Necesito"). */
+  cantidad: number
+  /** Lo que se tuvo en el mes: sobrante del anterior + compras. */
+  cantidadComprada: number
+  /** Sobrante cargado al empezar ESE mes; `null` = no se cargó. */
+  remanente: number | null
+}
+
+/** La línea de Prisma (con **todas** sus compras) como `LineaHistorial`. */
+export function lineaHistorial(row: {
+  mes: number
+  anio: number
+  cantidad: number
+  cantidadComprada: number
+  compras?: { cantidad: number; remanente?: boolean }[]
+}): LineaHistorial {
+  return {
+    mes: row.mes,
+    anio: row.anio,
+    cantidad: row.cantidad,
+    cantidadComprada: row.cantidadComprada,
+    remanente: remanenteDeLinea(row),
+  }
+}
+
+export interface ConsumoMes {
+  mes: number
+  anio: number
+  /** Lo que se pidió ese mes. */
+  necesitaba: number
+  /** Lo que se tuvo (sobrante del anterior + compras). */
+  disponible: number
+  /** Lo que sobró al final (el sobrante cargado el mes siguiente). */
+  sobro: number
+  /** Lo que se usó: disponible − sobró. */
+  consumo: number
+  /** No sobró nada: se pudo haber necesitado más de lo que se tuvo. */
+  agotado: boolean
+  /** Lo que cuenta para la sugerencia: el consumo o, si se agotó, al menos lo que se pedía. */
+  base: number
+}
+
+/**
+ * Cuánto se usó de un artículo en cada mes **anterior** a `periodo` en que se puede saber: hace
+ * falta la línea del mes y la del **mes siguiente** con el sobrante cargado (puede ser `periodo`
+ * mismo: el sobrante cargado este mes cierra el mes pasado). Del más reciente al más viejo.
+ *
+ * - Un mes sin nada disponible no dice nada (no se compró: no se sabe si hacía falta) y se omite.
+ * - Si sobró más de lo que se tuvo, los datos no cierran (compras sin cargar) y se omite.
+ * - Si **se terminó** (sobró 0), lo usado es un piso: pudo hacer falta más. La `base` toma entonces
+ *   al menos lo que se pedía.
+ */
+export function consumosDeArticulo(lineas: LineaHistorial[], periodo: { mes: number; anio: number }): ConsumoMes[] {
+  const hasta = periodoKey(periodo)
+  const porPeriodo = new Map(lineas.map((l) => [periodoKey(l), l]))
+  const out: ConsumoMes[] = []
+  for (const l of lineas) {
+    const k = periodoKey(l)
+    if (k >= hasta) continue
+    const siguiente = porPeriodo.get(k + 1)
+    if (!siguiente || siguiente.remanente == null) continue
+    if (l.cantidadComprada <= EPS) continue
+    const sobro = siguiente.remanente
+    const consumo = Math.round((l.cantidadComprada - sobro) * 1e6) / 1e6
+    if (consumo < -EPS) continue
+    const usado = Math.max(0, consumo)
+    const agotado = sobro <= EPS
+    out.push({
+      mes: l.mes,
+      anio: l.anio,
+      necesitaba: l.cantidad,
+      disponible: l.cantidadComprada,
+      sobro,
+      consumo: usado,
+      agotado,
+      base: agotado ? Math.max(usado, l.cantidad) : usado,
+    })
+  }
+  return out.sort((a, b) => periodoKey(b) - periodoKey(a))
+}
+
+/** Cuántos meses de consumo se promedian para sugerir. */
+export const MESES_SUGERENCIA = 3
+
+export interface SugerenciaCantidad {
+  /** Cantidad sugerida para "Necesito" (redondeada hacia arriba: mejor que sobre a que falte). */
+  cantidad: number
+  /** Los meses que se promediaron, del más reciente al más viejo. */
+  meses: ConsumoMes[]
+}
+
+/**
+ * Cantidad a pedir sugerida: el promedio de lo usado en los últimos `MESES_SUGERENCIA` meses en que
+ * se sabe (`consumosDeArticulo`), redondeado hacia arriba al entero (en g/ml, al gramo). Promedia
+ * para que un mes atípico no mueva todo. `null` si todavía no hay ningún mes medido.
+ */
+export function sugerenciaCantidad(lineas: LineaHistorial[], periodo: { mes: number; anio: number }): SugerenciaCantidad | null {
+  const meses = consumosDeArticulo(lineas, periodo).slice(0, MESES_SUGERENCIA)
+  if (!meses.length) return null
+  const promedio = meses.reduce((s, m) => s + m.base, 0) / meses.length
+  return { cantidad: Math.ceil(promedio - EPS), meses }
+}
+
+/**
+ * Cuánto se llevó de más el mes anterior respecto de lo pedido (0 si no se pasó): es el sobrante
+ * "esperado" si se hubiera usado justo lo que se pidió, el punto de partida al cargar lo que sobró.
+ * `null` si el artículo no estuvo en la lista el mes anterior.
+ */
+export function excedenteAnterior(lineas: LineaHistorial[], periodo: { mes: number; anio: number }): number | null {
+  const anterior = lineas.find((l) => periodoKey(l) === periodoKey(periodo) - 1)
+  return anterior ? Math.round(Math.max(0, anterior.cantidadComprada - anterior.cantidad) * 1e6) / 1e6 : null
+}
+
+/** Sugerencia y excedente del mes anterior de un artículo, a partir de su histórico (incluye `periodo`). */
+export function consumoDeArticulo(lineas: LineaHistorial[], periodo: { mes: number; anio: number }) {
+  return { sugerencia: sugerenciaCantidad(lineas, periodo), excedenteAnterior: excedenteAnterior(lineas, periodo) }
+}
+
 export interface ItemResponse {
   id: number
   articulo_id: number
@@ -548,17 +705,25 @@ export interface ItemResponse {
   /** Compras registradas, por fecha. Si hay, lo llevado y el precio salen de ellas (no se editan a mano). */
   compras: CompraResponse[]
   referencia: Referencia | null
+  /** Lo que sobró del mes anterior (suma de las compras `remanente`); `null` = todavía no se cargó. */
+  remanente: number | null
+  /** Cuánto se llevó de más el mes anterior (llevado − pedido); `null` sin línea el mes anterior. */
+  excedente_anterior: number | null
+  /** Cantidad sugerida según lo que se usó de verdad los meses anteriores (ver `sugerenciaCantidad`). */
+  sugerencia: SugerenciaCantidad | null
 }
 
 /**
  * Cuánto se gastó en una línea y cuánto va a salir en total.
  *
- * - **Sin compras registradas** (llevo cargado a mano): `llevado × precio` y `cantidad × precio`.
+ * - **Sin compras registradas**: lo llevado a mano es el **sobrante del mes anterior** y no cuesta nada;
+ *   el total es lo que falta × precio.
  * - **Con compras**: lo gastado es lo **realmente pagado** — la suma de `cantidad × precio` de
  *   cada compra, así una compra a $0 (regalo, promo) cuesta 0 aunque el promedio no la cuente
  *   (ver `resumenCompras`). Las compras **sin precio** no se sabe cuánto costaron: se valorizan al
  *   precio de la línea, y sin él lo gastado es `null`. El total es lo gastado más lo que falta
- *   comprar al precio de la línea (comprar de más no lo baja: lo pagado, pagado está).
+ *   comprar al precio de la línea (comprar de más no lo baja: lo pagado, pagado está). Lo que
+ *   **sobró del mes anterior** (`remanente`) cuesta 0: ya se pagó el mes pasado.
  *
  * `null` = no se puede calcular (≠ 0, que es un importe real).
  */
@@ -566,19 +731,21 @@ export function importesLinea(linea: {
   cantidad: number
   cantidadComprada: number
   precioUnitario: number | null
-  compras?: { cantidad: number; precioUnitario: number | null }[]
+  compras?: { cantidad: number; precioUnitario: number | null; remanente?: boolean }[]
 }): { total: number | null; totalLlevado: number | null } {
   const precio = linea.precioUnitario
   const compras = linea.compras ?? []
   if (compras.length === 0) {
-    return {
-      total: precio == null ? null : linea.cantidad * precio,
-      totalLlevado: precio == null ? null : linea.cantidadComprada * precio,
-    }
+    // Sin compras, lo llevado a mano es **lo que sobró del mes anterior** (ver `remanenteDeLinea`):
+    // ya se pagó el mes pasado, no es gasto de este mes. Sólo lo que falta se valoriza.
+    const faltante = Math.max(0, linea.cantidad - linea.cantidadComprada)
+    return { total: faltante === 0 ? 0 : precio == null ? null : faltante * precio, totalLlevado: 0 }
   }
   let pagado = 0
   let sinPrecio = 0
   for (const c of compras) {
+    // Lo que sobró del mes anterior ya se pagó el mes pasado: cubre lo pedido pero no es gasto de este mes.
+    if (c.remanente) continue
     if (c.precioUnitario == null) sinPrecio += c.cantidad
     else pagado += c.cantidad * c.precioUnitario
   }
@@ -588,7 +755,11 @@ export function importesLinea(linea: {
   return { total, totalLlevado }
 }
 
-export function toItemResponse(row: any, referencia: Referencia | null): ItemResponse {
+export function toItemResponse(
+  row: any,
+  referencia: Referencia | null,
+  consumo: { sugerencia: SugerenciaCantidad | null; excedenteAnterior: number | null } = { sugerencia: null, excedenteAnterior: null },
+): ItemResponse {
   const precio: number | null = row.precioUnitario ?? null
   const importes = importesLinea(row)
   return {
@@ -614,6 +785,9 @@ export function toItemResponse(row: any, referencia: Referencia | null): ItemRes
     total_llevado: importes.totalLlevado,
     compras: (row.compras ?? []).map(toCompraResponse),
     referencia,
+    remanente: remanenteDeLinea(row),
+    excedente_anterior: consumo.excedenteAnterior,
+    sugerencia: consumo.sugerencia,
   }
 }
 

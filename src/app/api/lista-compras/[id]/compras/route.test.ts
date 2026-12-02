@@ -47,6 +47,12 @@ describe('POST /api/lista-compras/[id]/compras', () => {
     expect(mp.listaCompraItem.findUnique).not.toHaveBeenCalled()
   })
 
+  it('sobrante del mes anterior: se guarda marcado, sin precio y admite 0', async () => {
+    const res = await POST(req({ cantidad: 0, precio_unitario: 500, fecha: '2026-12-01', remanente: true }), ctx('1'))
+    expect(res.status).toBe(201)
+    expect(mp.listaCompraCompra.create.mock.calls[0][0].data).toEqual({ itemId: 1, cantidad: 0, precioUnitario: null, fecha: '2026-12-01', remanente: true })
+  })
+
   it('404 si la línea no existe', async () => {
     mp.listaCompraItem.findUnique.mockReset().mockResolvedValue(null)
     expect((await POST(req(body), ctx('1'))).status).toBe(404)
@@ -57,7 +63,7 @@ describe('POST /api/lista-compras/[id]/compras', () => {
     const res = await POST(req(body), ctx('1'))
     expect(res.status).toBe(201)
     expect(mp.listaCompraCompra.create).toHaveBeenCalledTimes(1)
-    expect(mp.listaCompraCompra.create.mock.calls[0][0].data).toEqual({ itemId: 1, cantidad: 3, precioUnitario: 1100, fecha: '2026-11-03' })
+    expect(mp.listaCompraCompra.create.mock.calls[0][0].data).toEqual({ itemId: 1, cantidad: 3, precioUnitario: 1100, fecha: '2026-11-03', remanente: false })
 
     const upd = mp.listaCompraItem.update.mock.calls[0][0]
     expect(upd.where).toEqual({ id: 1 })
@@ -75,7 +81,8 @@ describe('POST /api/lista-compras/[id]/compras', () => {
       .mockResolvedValueOnce(lineaCompleta)
     await POST(req(body), ctx('1'))
     expect(mp.listaCompraCompra.create).toHaveBeenCalledTimes(2)
-    expect(mp.listaCompraCompra.create.mock.calls[0][0].data).toEqual({ itemId: 1, cantidad: 2, precioUnitario: 1000, fecha: '2026-11-03' })
+    // Lo llevado a mano antes de registrar compras es lo que sobró del mes anterior.
+    expect(mp.listaCompraCompra.create.mock.calls[0][0].data).toEqual({ itemId: 1, cantidad: 2, precioUnitario: null, fecha: '2026-11-03', remanente: true })
     expect(mp.listaCompraCompra.create.mock.calls[1][0].data.cantidad).toBe(3)
   })
 

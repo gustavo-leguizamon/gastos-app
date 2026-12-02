@@ -337,6 +337,56 @@ function Referencia({ item, c }: { item: ListaCompraItem; c: ReturnType<typeof u
   )
 }
 
+const mesCorto = (p: { mes: number; anio: number }) => `${String(p.mes).padStart(2, '0')}/${p.anio}`
+
+/**
+ * Cantidad sugerida para "Necesito" según lo que se **usó de verdad** los meses anteriores (lo que
+ * se tuvo menos lo que sobró, ver `sugerenciaCantidad`), con el detalle de cada mes en el tooltip.
+ * "Usar" la copia a "Necesito"; no aparece si ya es la misma.
+ */
+function Sugerencia({ item, onUsar }: { item: ListaCompraItem; onUsar: (cantidad: number) => void }) {
+  const s = item.sugerencia
+  const sobro = item.remanente != null && (
+    <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+      Sobró del mes pasado: {fmtCantidad(item.remanente, item)}
+    </Typography>
+  )
+  if (!s) return sobro || null
+  const igual = Math.abs(s.cantidad - item.cantidad) < 1e-9
+  const ultimo = s.meses[0]
+  const detalle = (
+    <Box>
+      {s.meses.map((m) => (
+        <Typography key={`${m.anio}-${m.mes}`} variant="caption" sx={{ display: 'block' }}>
+          {mesCorto(m)}: tuviste {fmtCantidad(m.disponible, item)}, sobró {fmtCantidad(m.sobro, item)} → usaste{' '}
+          <b>{fmtCantidad(m.consumo, item)}</b> (pediste {fmtCantidad(m.necesitaba, item)})
+          {m.agotado ? ' · se terminó, cuenta al menos lo que pediste' : ''}
+        </Typography>
+      ))}
+      <Typography variant="caption" sx={{ display: 'block', mt: 0.5, opacity: 0.8 }}>
+        {s.meses.length > 1 ? `Promedio de los últimos ${s.meses.length} meses, redondeado hacia arriba.` : 'Según el mes pasado, redondeado hacia arriba.'}
+      </Typography>
+    </Box>
+  )
+  return (
+    <>
+    {sobro}
+    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap' }}>
+      <Tooltip title={detalle} enterTouchDelay={0} leaveTouchDelay={6000}>
+        <Typography variant="caption" color={igual ? 'text.secondary' : 'info.main'} sx={{ cursor: 'help' }}>
+          {s.cantidad > 0 ? <>Sugerido: <b>{fmtCantidad(s.cantidad, item)}</b></> : 'Sin uso'} · usaste{' '}
+          {fmtCantidad(ultimo.consumo, item)} en {mesCorto(ultimo)}
+        </Typography>
+      </Tooltip>
+      {!igual && s.cantidad > 0 && (
+        <ButtonBase onClick={() => onUsar(s.cantidad)} sx={{ typography: 'caption', color: 'primary.main', fontWeight: 700, px: 0.5 }}>
+          Usar
+        </ButtonBase>
+      )}
+    </Box>
+    </>
+  )
+}
 
 /** "dd/mm/aaaa" desde el `YYYY-MM-DD` guardado (sin pasar por Date: correría el día en UTC). */
 const fechaCorta = (f: string) => f.split('-').reverse().join('/')
@@ -362,7 +412,7 @@ function ComprasDetalle({
   onBorrar: (c: ListaCompraCompra) => void
 }) {
   const base = item.subunidad_de
-  const conPrecio = item.compras.some((c) => c.precio_unitario != null)
+  const conPrecio = item.compras.some((c) => !c.remanente && c.precio_unitario != null)
   return (
     <Box sx={{ mt: 0.5, p: 1, bgcolor: 'action.hover', borderRadius: 1 }}>
       {item.compras.map((c) => (
@@ -370,7 +420,9 @@ function ComprasDetalle({
           <Typography variant="caption" color="text.secondary" sx={{ minWidth: 76 }}>{fechaCorta(c.fecha)}</Typography>
           <Typography variant="body2" sx={{ flex: 1, minWidth: 0 }}>
             {fmtCantidad(c.cantidad, item)}
-            {c.precio_unitario != null ? ` × ${fmtARS(aPrecioBase(c.precio_unitario, base))}${base ? `/${base}` : ''}` : ' · sin precio'}
+            {c.remanente
+              ? ' · sobrante del mes anterior'
+              : c.precio_unitario != null ? ` × ${fmtARS(aPrecioBase(c.precio_unitario, base))}${base ? `/${base}` : ''}` : ' · sin precio'}
           </Typography>
           <IconButton size="small" onClick={() => onEditar(c)} aria-label="Editar compra"><EditIcon fontSize="small" /></IconButton>
           <IconButton size="small" onClick={() => onBorrar(c)} aria-label="Borrar compra"><DeleteIcon fontSize="small" /></IconButton>
@@ -418,6 +470,7 @@ function FilaEscritorio({ item, unidades, rubros, onCrearUnidad, onCrearRubro, o
         <NombreArticulo item={item} editando={editandoArticulo} onEditar={() => setEditandoArticulo((v) => !v)} variant="body2" />
         <Progreso item={item} progreso={c.progreso} />
         <Referencia item={item} c={c} />
+        <Sugerencia item={item} onUsar={(n) => onCambiar(item.id, { cantidad: n })} />
         <ToggleCompras n={item.compras.length} abierto={verCompras} onClick={() => setVerCompras((v) => !v)} />
       </Box>
       <CampoCantidad
@@ -464,7 +517,7 @@ function FilaEscritorio({ item, unidades, rubros, onCrearUnidad, onCrearRubro, o
       </Box>
       <Typography variant="body2" fontWeight={700} sx={{ width: 110, textAlign: 'right' }}>
         {item.total == null ? '—' : fmtARS(item.total)}
-        {c.parcial && item.total_llevado != null && (
+        {c.parcial && !!item.total_llevado && (
           <Typography variant="caption" color="text.secondary" sx={{ display: 'block', fontWeight: 400 }}>
             llevo {fmtARS(item.total_llevado)}
           </Typography>
@@ -547,6 +600,7 @@ function FilaCompacta({ item, unidades, rubros, onCrearUnidad, onCrearRubro, onC
 
       <Progreso item={item} progreso={c.progreso} />
       <Referencia item={item} c={c} />
+      <Sugerencia item={item} onUsar={(n) => onCambiar(item.id, { cantidad: n })} />
 
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mt: 1 }}>
         {!c.tiene && (
@@ -609,7 +663,7 @@ function FilaCompacta({ item, unidades, rubros, onCrearUnidad, onCrearRubro, onC
 
       <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', mt: 1 }}>
         <Typography variant="caption" color="text.secondary">
-          {c.parcial && item.total_llevado != null ? `Llevo ${fmtARS(item.total_llevado)}` : ''}
+          {c.parcial && item.total_llevado ? `Llevo ${fmtARS(item.total_llevado)}` : ''}
         </Typography>
         <Typography variant="body1" fontWeight={700}>
           {item.total == null ? 'Total —' : `Total ${fmtARS(item.total)}`}
