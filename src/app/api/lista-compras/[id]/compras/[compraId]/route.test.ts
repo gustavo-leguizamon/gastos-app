@@ -50,7 +50,7 @@ describe('PUT /api/lista-compras/[id]/compras/[compraId]', () => {
     expect(res.status).toBe(200)
     expect(mp.listaCompraCompra.update).toHaveBeenCalledWith({
       where: { id: 10 },
-      data: { cantidad: 4, precioUnitario: 900, fecha: '2026-11-05' },
+      data: { cantidad: 4, precioUnitario: 900, fecha: '2026-11-05', remanente: false },
     })
     expect(mp.listaCompraItem.update.mock.calls[0][0].data).toEqual({ cantidadComprada: 4, precioUnitario: 900 })
   })

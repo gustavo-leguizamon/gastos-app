@@ -11,6 +11,8 @@ import Dialog from '@mui/material/Dialog'
 import DialogActions from '@mui/material/DialogActions'
 import DialogContent from '@mui/material/DialogContent'
 import DialogTitle from '@mui/material/DialogTitle'
+import FormControlLabel from '@mui/material/FormControlLabel'
+import Switch from '@mui/material/Switch'
 import IconButton from '@mui/material/IconButton'
 import LinearProgress from '@mui/material/LinearProgress'
 import MenuItem from '@mui/material/MenuItem'
@@ -37,9 +39,13 @@ import type { ArticuloCatalogo, ListaCompraItem } from '@/lib/types'
  * compra para una línea que ya está en ella.
  */
 export type ImportItem =
-  /** `comprar`: registrar la compra aunque no tenga precio (carga manual: lo cargado ya se compró). */
-  | { tipo: 'alta'; nombre: string; unidad_id: number; rubro_id: number | null; cantidad: number; precio_unitario: number | null; comprar?: boolean }
-  | { tipo: 'compra'; item_id: number; cantidad: number; precio_unitario: number | null }
+  /**
+   * `comprar`: registrar la compra aunque no tenga precio (carga manual: lo cargado ya se compró).
+   * `remanente`: lo cargado es lo que sobró del mes anterior; la línea se da de alta con `necesito`
+   * (lo que se pidió la última vez) y `cantidad` va como sobrante.
+   */
+  | { tipo: 'alta'; nombre: string; unidad_id: number; rubro_id: number | null; cantidad: number; precio_unitario: number | null; comprar?: boolean; remanente?: boolean; necesito?: number }
+  | { tipo: 'compra'; item_id: number; cantidad: number; precio_unitario: number | null; remanente?: boolean }
 
 interface Fila {
   key: number
@@ -121,6 +127,8 @@ export default function ImagenDialog({ open, origen = 'imagen', unidades, rubros
   const inputRef = useRef<HTMLInputElement>(null)
   const cancelado = useRef(false)
   const manual = origen === 'manual'
+  /** Carga manual de lo que sobró del mes anterior (sin precio, admite 0). */
+  const [sobrantes, setSobrantes] = useState(false)
   /** Claves de las filas agregadas a mano (las del OCR usan el índice de la línea leída). */
   const siguienteKey = useRef(100000)
   /** Fila recién agregada a mano: recibe el foco. */
@@ -141,7 +149,7 @@ export default function ImagenDialog({ open, origen = 'imagen', unidades, rubros
     if (open) {
       if (manual) {
         const fila = filaVacia()
-        setFilas([fila]); setFocoKey(fila.key); setFecha(hoyLocal()); setTextoVacio(false); setFase('revisar')
+        setFilas([fila]); setFocoKey(fila.key); setFecha(hoyLocal()); setTextoVacio(false); setFase('revisar'); setSobrantes(false)
       }
       return
     }
@@ -186,10 +194,15 @@ export default function ImagenDialog({ open, origen = 'imagen', unidades, rubros
    * Carga manual: lo que se precarga al elegir un artículo propio, igual que al registrar una compra
    * (`precargaCompra`): lo que falta de su línea y el último precio conocido.
    */
-  const datosManual = (art: ArticuloCatalogo): Partial<Fila> => {
+  const datosManual = (art: ArticuloCatalogo, comoSobrante = sobrantes): Partial<Fila> => {
     const base = baseDe(art.unidad_id)
     const kg = art.mostrar_en_multiplo && base != null
     const modo: ModoPrecio = base ? 'total' : 'unitario'
+    if (comoSobrante) {
+      // Lo que se llevó de más el mes pasado: lo que sobraría si se hubiera usado justo lo pedido.
+      const exc = lineaDe(art)?.excedente_anterior ?? null
+      return { precargadoDe: art.id, unidadId: art.unidad_id, rubroId: art.rubro_id, kg, modo, precio: '', cantidad: exc == null ? '' : String(desdeCantidadBase(exc, kg)) }
+    }
     const p = precargaCompra(lineaDe(art), art)
     const entrada = p.precio_unitario == null ? null : entradaDePrecio(modo, p.precio_unitario, p.cantidad, base)
     return {
@@ -320,7 +333,17 @@ export default function ImagenDialog({ open, origen = 'imagen', unidades, rubros
   const seleccionadas = filas.filter((f) => f.incluir && !vacia(f))
   const invalida = (f: Fila) => {
     const c = parseNum(f.cantidad)
-    return !f.nombre.trim() || c == null || !Number.isFinite(c) || c <= 0
+    // Un sobrante de 0 ("no sobró nada") es un dato válido.
+    return !f.nombre.trim() || c == null || !Number.isFinite(c) || c < 0 || (c === 0 && !sobrantes)
+  }
+
+  /** Al pasar a (o salir de) sobrantes, las filas de artículos propios se vuelven a precargar en ese modo. */
+  const cambiarSobrantes = (v: boolean) => {
+    setSobrantes(v)
+    setFilas((prev) => prev.map((f) => {
+      const art = conocido(f.nombre)
+      return art ? { ...f, ...datosManual(art, v) } : f
+    }))
   }
 
   const importar = async () => {
@@ -332,6 +355,15 @@ export default function ImagenDialog({ open, origen = 'imagen', unidades, rubros
       const out: ImportItem[] = seleccionadas.map((f) => {
         const cantidad = cantidadDe(f) as number
         const linea = lineaDe(conocido(f.nombre))
+        if (sobrantes) {
+          if (linea) return { tipo: 'compra', item_id: linea.id, cantidad, precio_unitario: null, remanente: true }
+          // No está en la lista del mes: se agrega pidiendo lo de la última vez, con lo que sobró ya llevado.
+          const ultima = conocido(f.nombre)?.ultima_cantidad ?? null
+          return {
+            tipo: 'alta', nombre: f.nombre.trim(), unidad_id: f.unidadId, rubro_id: f.rubroId, cantidad,
+            precio_unitario: null, remanente: true, necesito: ultima ?? (cantidad > 0 ? cantidad : 1),
+          }
+        }
         const precio = precioDe(f)
         if (linea) return { tipo: 'compra', item_id: linea.id, cantidad, precio_unitario: precio }
         return {
@@ -348,6 +380,11 @@ export default function ImagenDialog({ open, origen = 'imagen', unidades, rubros
 
   const estado = (f: Fila) => {
     const t = tipoDe(f)
+    if (sobrantes) {
+      if (!f.nombre.trim()) return null
+      if (t === 'compra') return <Chip size="small" color="success" variant="outlined" label="Ya está en la lista: se carga el sobrante" />
+      return <Chip size="small" color="primary" variant="outlined" label={t === 'alta' ? 'No está en la lista: se agrega con lo que pediste la última vez' : 'Artículo nuevo: se crea y se agrega'} />
+    }
     if (t === 'compra') return <Chip size="small" color="success" variant="outlined" label="Ya está en la lista: se registra la compra" />
     if (manual) {
       if (!f.nombre.trim()) return null
@@ -361,7 +398,7 @@ export default function ImagenDialog({ open, origen = 'imagen', unidades, rubros
   return (
     <Dialog open={open} onClose={onClose} fullScreen={compacta} fullWidth maxWidth="md">
       <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontWeight: 700 }}>
-        {manual ? 'Cargar varias compras' : 'Cargar desde una imagen'}
+        {manual ? (sobrantes ? 'Cargar lo que sobró del mes anterior' : 'Cargar varias compras') : 'Cargar desde una imagen'}
         <IconButton onClick={onClose} aria-label="Cerrar"><CloseIcon /></IconButton>
       </DialogTitle>
 
@@ -405,10 +442,18 @@ export default function ImagenDialog({ open, origen = 'imagen', unidades, rubros
         {fase === 'revisar' && (
           <>
             {manual ? (
-              <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-                Cargá todo lo que compraste el mismo día. Si el artículo ya está en la lista del mes se registra la
-                compra; si no, se agrega a la lista como comprado. El precio es opcional.
-              </Typography>
+              <>
+                <FormControlLabel
+                  control={<Switch checked={sobrantes} onChange={(e) => cambiarSobrantes(e.target.checked)} />}
+                  label="Es lo que sobró del mes anterior"
+                  sx={{ mb: 0.5 }}
+                />
+                <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+                  {sobrantes
+                    ? 'Cargá lo que ya tenías al empezar el mes (0 si no sobró nada). Cuenta como llevado pero no suma a lo gastado, y sirve para calcular cuánto usaste el mes pasado y sugerirte cuánto pedir. Se precarga lo que llevaste de más el mes pasado.'
+                    : 'Cargá todo lo que compraste el mismo día. Si el artículo ya está en la lista del mes se registra la compra; si no, se agrega a la lista como comprado. El precio es opcional.'}
+                </Typography>
+              </>
             ) : textoVacio ? (
               <Alert severity="warning" sx={{ mb: 2 }}>
                 No se detectó ningún artículo. Probá con una foto más nítida y de frente.
@@ -424,7 +469,7 @@ export default function ImagenDialog({ open, origen = 'imagen', unidades, rubros
               <TextField
                 size="small"
                 type="date"
-                label="Fecha de la compra"
+                label={sobrantes ? 'Fecha' : 'Fecha de la compra'}
                 value={fecha}
                 onChange={(e) => setFecha(e.target.value)}
                 InputLabelProps={{ shrink: true }}
@@ -501,7 +546,7 @@ export default function ImagenDialog({ open, origen = 'imagen', unidades, rubros
                       <MenuItem value=""><em>Sin rubro</em></MenuItem>
                       {rubros.map((r) => <MenuItem key={r.id} value={r.id}>{r.nombre}</MenuItem>)}
                     </TextField>
-                    <CampoPrecio
+                    {!sobrantes && <CampoPrecio
                       modo={f.modo}
                       onModo={(m) => cambiarModo(f, m)}
                       value={f.precio}
@@ -511,7 +556,7 @@ export default function ImagenDialog({ open, origen = 'imagen', unidades, rubros
                       cantidad={cantidadDe(f)}
                       opcional
                       sx={{ gridColumn: { xs: '2 / 4', md: '2 / 6' } }}
-                    />
+                    />}
                     <Box sx={{ gridColumn: { xs: '2 / 4', md: '2 / 6' }, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, mt: -0.5 }}>
                       {estado(f)}
                       {!manual && (
@@ -542,7 +587,7 @@ export default function ImagenDialog({ open, origen = 'imagen', unidades, rubros
         <Button onClick={onClose} disabled={guardando}>Cancelar</Button>
         {fase === 'revisar' && (
           <Button variant="contained" onClick={importar} disabled={guardando || seleccionadas.length === 0}>
-            {guardando ? 'Guardando…' : manual ? `Registrar ${seleccionadas.length}` : `Aceptar ${seleccionadas.length}`}
+            {guardando ? 'Guardando…' : manual ? `${sobrantes ? 'Cargar' : 'Registrar'} ${seleccionadas.length}` : `Aceptar ${seleccionadas.length}`}
           </Button>
         )}
       </DialogActions>

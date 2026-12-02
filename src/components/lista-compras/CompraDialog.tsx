@@ -7,6 +7,8 @@ import Dialog from '@mui/material/Dialog'
 import DialogActions from '@mui/material/DialogActions'
 import DialogContent from '@mui/material/DialogContent'
 import DialogTitle from '@mui/material/DialogTitle'
+import FormControlLabel from '@mui/material/FormControlLabel'
+import Switch from '@mui/material/Switch'
 import Typography from '@mui/material/Typography'
 import toast from 'react-hot-toast'
 import AppDateField from '@/components/shared/AppDateField'
@@ -47,6 +49,8 @@ export default function CompraDialog({ open, item, compra, onClose, onGuardar }:
   const [precio, setPrecio] = useState('')
   const [modo, setModo] = useState<ModoPrecio>('unitario')
   const [fecha, setFecha] = useState(hoyLocal())
+  // Lo que sobró del mes anterior: cubre lo pedido como una compra, pero sin precio (ya se pagó).
+  const [remanente, setRemanente] = useState(false)
   const [guardando, setGuardando] = useState(false)
   const base = item?.subunidad_de ?? null
 
@@ -64,6 +68,7 @@ export default function CompraDialog({ open, item, compra, onClose, onGuardar }:
     setCantidad(String(desdeCantidadBase(cant, enKg)))
     setPrecio(entrada == null ? '' : precioCampo(entrada))
     setFecha(compra ? compra.fecha : hoyLocal())
+    setRemanente(compra?.remanente ?? false)
     // Sólo al abrir o cambiar de línea/compra: si la lista se recarga con el diálogo abierto, no pisa lo tipeado.
   }, [open, item?.id, compra?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -81,17 +86,34 @@ export default function CompraDialog({ open, item, compra, onClose, onGuardar }:
     setModo(nuevo)
   }
 
+  /**
+   * Al marcar "sobró del mes anterior" en una compra nueva se ofrece lo que se llevó de más el mes
+   * pasado (lo que sobraría usando justo lo pedido); se corrige con lo que quedó de verdad.
+   */
+  const cambiarRemanente = (v: boolean) => {
+    setRemanente(v)
+    if (compra) return
+    const enKg = cantidadKg
+    if (v) setCantidad(item.excedente_anterior != null ? String(desdeCantidadBase(item.excedente_anterior, enKg)) : '')
+    else setCantidad(String(desdeCantidadBase(precargaCompra(item, null).cantidad ?? item.cantidad, enKg)))
+  }
+
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
     const c = cantidadBase(cantidad, cantidadKg)
     const p = parseNum(precio)
-    if (c == null || !Number.isFinite(c) || c <= 0) return toast.error('La cantidad tiene que ser mayor a 0')
-    if (p !== null && (!Number.isFinite(p) || p < 0)) return toast.error('El precio no es válido')
+    if (remanente) {
+      // 0 = "no sobró nada": es un dato (cierra el consumo del mes pasado), no un error.
+      if (c == null || !Number.isFinite(c) || c < 0) return toast.error('La cantidad no es válida')
+    } else if (c == null || !Number.isFinite(c) || c <= 0) return toast.error('La cantidad tiene que ser mayor a 0')
+    if (!remanente && p !== null && (!Number.isFinite(p) || p < 0)) return toast.error('El precio no es válido')
     if (!fecha) return toast.error('Completá la fecha')
     setGuardando(true)
     const ok = await onGuardar(
       item.id,
-      { cantidad: c, precio_unitario: p == null ? null : precioUnitarioDeEntrada(modo, p, c, base), fecha },
+      remanente
+        ? { cantidad: c, precio_unitario: null, fecha, remanente: true }
+        : { cantidad: c, precio_unitario: p == null ? null : precioUnitarioDeEntrada(modo, p, c, base), fecha },
       compra?.id,
     )
     setGuardando(false)
@@ -102,15 +124,30 @@ export default function CompraDialog({ open, item, compra, onClose, onGuardar }:
   const p = parseNum(precio)
   const cantidadValida = c != null && Number.isFinite(c) ? c : null
   const unitario = p != null && Number.isFinite(p) ? precioUnitarioDeEntrada(modo, p, cantidadValida, base) : null
-  const importe = cantidadValida != null && unitario != null ? cantidadValida * unitario : null
+  const importe = !remanente && cantidadValida != null && unitario != null ? cantidadValida * unitario : null
 
   return (
     <Dialog open={open} onClose={onClose} maxWidth="xs" fullWidth>
       <Box component="form" onSubmit={submit}>
         <DialogTitle fontWeight={700}>
-          {compra ? 'Editar compra' : 'Registrar compra'} · {item.nombre}
+          {compra ? (remanente ? 'Editar sobrante' : 'Editar compra') : remanente ? 'Cargar sobrante' : 'Registrar compra'} · {item.nombre}
         </DialogTitle>
         <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 2, pt: '8px !important' }}>
+          <Box>
+            <FormControlLabel
+              control={<Switch checked={remanente} onChange={(e) => cambiarRemanente(e.target.checked)} />}
+              label="Es lo que sobró del mes anterior"
+            />
+            {remanente && (
+              <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+                Cuenta como llevado pero no suma a lo gastado, y sirve para calcular cuánto usaste el mes pasado.
+                Si no sobró nada, cargá 0.
+                {!compra && item.excedente_anterior != null && item.excedente_anterior > 0 && (
+                  <> El mes pasado llevaste {fmtCantidad(item.excedente_anterior, item)} de más.</>
+                )}
+              </Typography>
+            )}
+          </Box>
           <CampoCantidad
             label="Cantidad"
             value={cantidad}
@@ -122,22 +159,27 @@ export default function CompraDialog({ open, item, compra, onClose, onGuardar }:
             referencia={compra ? compra.cantidad : item.faltante > 0 ? item.faltante : item.cantidad}
             size="medium"
             autoFocus
-            helperText={!compra && item.faltante > 0 ? `Faltan ${fmtCantidad(item.faltante, item)}` : undefined}
+            helperText={!compra && !remanente && item.faltante > 0 ? `Faltan ${fmtCantidad(item.faltante, item)}` : undefined}
           />
-          <CampoPrecio
-            modo={modo}
-            onModo={cambiarModo}
-            value={precio}
-            onChange={setPrecio}
-            base={base}
-            unidad={item.unidad}
-            cantidad={cantidadValida}
-            size="medium"
-            opcional
-          />
-          <Typography variant="caption" color="text.secondary" sx={{ mt: -1 }}>
-            Sin precio, la compra suma cantidad pero no entra al promedio.
-          </Typography>
+          {/* Lo que sobró ya se pagó el mes pasado: no lleva precio. */}
+          {!remanente && (
+            <>
+              <CampoPrecio
+                modo={modo}
+                onModo={cambiarModo}
+                value={precio}
+                onChange={setPrecio}
+                base={base}
+                unidad={item.unidad}
+                cantidad={cantidadValida}
+                size="medium"
+                opcional
+              />
+              <Typography variant="caption" color="text.secondary" sx={{ mt: -1 }}>
+                Sin precio, la compra suma cantidad pero no entra al promedio.
+              </Typography>
+            </>
+          )}
           <AppDateField label="Fecha" value={fecha} onChange={(e) => setFecha(e.target.value)} />
           {importe != null && (
             <Typography variant="body2" color="text.secondary">Importe de esta compra: <b>{fmtARS(importe)}</b></Typography>
@@ -145,7 +187,7 @@ export default function CompraDialog({ open, item, compra, onClose, onGuardar }:
         </DialogContent>
         <DialogActions sx={{ px: 3, pb: 2 }}>
           <Button onClick={onClose}>Cancelar</Button>
-          <Button type="submit" variant="contained" disabled={guardando}>{compra ? 'Guardar' : 'Registrar'}</Button>
+          <Button type="submit" variant="contained" disabled={guardando}>{compra ? 'Guardar' : remanente ? 'Cargar' : 'Registrar'}</Button>
         </DialogActions>
       </Box>
     </Dialog>

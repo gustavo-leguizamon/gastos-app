@@ -649,6 +649,10 @@ model ListaCompraCompra {
   precioUnitario Float?
   /// YYYY-MM-DD, fecha local del usuario (el server corre en UTC y no puede deducirla).
   fecha          String
+  /// true = no es una compra sino lo que **sobró del mes anterior** (ya se tenía al empezar el mes).
+  /// Cubre lo pedido como cualquier compra, pero no tiene precio ni suma a lo gastado, admite 0
+  /// ("no sobró nada") y es lo que permite calcular cuánto se usó el mes anterior.
+  remanente      Boolean  @default(false)
   createdAt      DateTime @default(now())
 
   item ListaCompraItem @relation(fields: [itemId], references: [id], onDelete: Cascade)

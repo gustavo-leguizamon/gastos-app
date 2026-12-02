@@ -1,5 +1,13 @@
 import { normalizeNombre } from './conceptos'
-import { referenciaDe, resumenCompras, toItemResponse, type ItemResponse } from './lista-compras-compute'
+import {
+  consumoDeArticulo,
+  lineaHistorial,
+  referenciaDe,
+  resumenCompras,
+  toItemResponse,
+  type ItemResponse,
+  type LineaHistorial,
+} from './lista-compras-compute'
 
 /** Período anterior estricto (mes/año) como filtro de Prisma. */
 export function antesDe(mes: number, anio: number) {
@@ -57,7 +65,40 @@ export async function recalcularLinea(db: any, itemId: number): Promise<void> {
   })
 }
 
-/** La línea tal como la devuelve la API, con su referencia de precio. `null` si no existe. */
+/**
+ * Histórico para medir el consumo de los artículos dados: sus líneas hasta `mes`/`anio` inclusive
+ * (el sobrante cargado este mes cierra el mes pasado), cada una con sus compras (hacen falta todas: sin
+ * compras, lo llevado a mano es el sobrante; ver `remanenteDeLinea`).
+ * Una sola query para toda la lista; agrupado por artículo.
+ */
+export async function historialConsumo(
+  db: any,
+  articuloIds: number[],
+  mes: number,
+  anio: number,
+): Promise<Map<number, LineaHistorial[]>> {
+  const out = new Map<number, LineaHistorial[]>()
+  if (!articuloIds.length) return out
+  const filas = await db.listaCompraItem.findMany({
+    where: { articuloId: { in: articuloIds }, OR: [...antesDe(mes, anio).OR, { anio, mes }] },
+    select: {
+      articuloId: true,
+      mes: true,
+      anio: true,
+      cantidad: true,
+      cantidadComprada: true,
+      compras: { select: { cantidad: true, remanente: true } },
+    },
+  })
+  for (const f of filas) {
+    const lista = out.get(f.articuloId) ?? []
+    lista.push(lineaHistorial(f))
+    out.set(f.articuloId, lista)
+  }
+  return out
+}
+
+/** La línea tal como la devuelve la API, con su referencia de precio y su sugerencia. `null` si no existe. */
 export async function cargarItemResponse(db: any, id: number): Promise<ItemResponse | null> {
   const fila = await db.listaCompraItem.findUnique({ where: { id }, include: INCLUDE_ITEM })
   if (!fila) return null
@@ -65,7 +106,9 @@ export async function cargarItemResponse(db: any, id: number): Promise<ItemRespo
     where: { articuloId: fila.articuloId, precioUnitario: { not: null }, ...antesDe(fila.mes, fila.anio) },
     select: { cantidad: true, precioUnitario: true, mes: true, anio: true },
   })
-  return toItemResponse(fila, referenciaDe(historico, { mes: fila.mes, anio: fila.anio }))
+  const periodo = { mes: fila.mes, anio: fila.anio }
+  const consumo = await historialConsumo(db, [fila.articuloId], fila.mes, fila.anio)
+  return toItemResponse(fila, referenciaDe(historico, periodo), consumoDeArticulo(consumo.get(fila.articuloId) ?? [], periodo))
 }
 
 /**

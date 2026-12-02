@@ -19,6 +19,14 @@ import {
   parseCompraBody,
   resumenCompras,
   importesLinea,
+  remanenteDeCompras,
+  remanenteDeLinea,
+  lineaHistorial,
+  consumosDeArticulo,
+  sugerenciaCantidad,
+  excedenteAnterior,
+  consumoDeArticulo,
+  type LineaHistorial,
   toCompraResponse,
   pasoLlevo,
   ajustarLlevo,
@@ -223,7 +231,14 @@ describe('parseCompraBody', () => {
   const ok = { cantidad: 2, precio_unitario: 1000, fecha: '2026-11-03' }
 
   it('mapea a camelCase', () => {
-    expect(parseCompraBody(ok)).toEqual({ cantidad: 2, precioUnitario: 1000, fecha: '2026-11-03' })
+    expect(parseCompraBody(ok)).toEqual({ cantidad: 2, precioUnitario: 1000, fecha: '2026-11-03', remanente: false })
+  })
+  it('sobrante del mes anterior: admite 0 ("no sobró nada") y descarta el precio (ya se pagó)', () => {
+    expect(parseCompraBody({ ...ok, remanente: true })).toEqual({ cantidad: 2, precioUnitario: null, fecha: '2026-11-03', remanente: true })
+    expect(parseCompraBody({ ...ok, cantidad: 0, remanente: true })).toMatchObject({ cantidad: 0, remanente: true })
+    expect(parseCompraBody({ ...ok, cantidad: -1, remanente: true })).toBeNull()
+    // Sólo el booleano true lo marca: "true" o 1 no cuelan una compra con cantidad 0.
+    expect(parseCompraBody({ ...ok, cantidad: 0, remanente: 'true' })).toBeNull()
   })
   it('el precio es opcional (null/ausente/vacío = sin anotar); 0 es un precio válido', () => {
     expect(parseCompraBody({ ...ok, precio_unitario: null })?.precioUnitario).toBeNull()
@@ -248,7 +263,8 @@ describe('parseCompraBody', () => {
 describe('toCompraResponse', () => {
   it('snake_case y sin precio = null', () => {
     expect(toCompraResponse({ id: 1, itemId: 9, cantidad: 3, precioUnitario: undefined, fecha: '2026-11-03', createdAt: new Date() }))
-      .toEqual({ id: 1, cantidad: 3, precio_unitario: null, fecha: '2026-11-03' })
+      .toEqual({ id: 1, cantidad: 3, precio_unitario: null, fecha: '2026-11-03', remanente: false })
+    expect(toCompraResponse({ id: 2, cantidad: 1, precioUnitario: null, fecha: '2026-11-01', remanente: true }).remanente).toBe(true)
   })
 })
 
@@ -572,18 +588,30 @@ describe('toItemResponse', () => {
     expect(toItemResponse(row, null)).toEqual({
       id: 1, articulo_id: 7, nombre: 'Yerba', unidad_id: 3, unidad: 'kg', subunidad_de: null, mostrar_en_multiplo: false, rubro_id: null, rubro: null, mes: 11, anio: 2026,
       cantidad: 3, precio_unitario: 150, cantidad_comprada: 3, faltante: 0, exceso: 0, estado_cantidad: 'completo', comprado: true,
-      total: 450, total_llevado: 450, compras: [], referencia: null,
+      total: 0, total_llevado: 0, compras: [], referencia: null,
+      remanente: 3, excedente_anterior: null, sugerencia: null,
     })
+  })
+
+  it('expone el sobrante cargado, el excedente del mes anterior y la sugerencia', () => {
+    const sugerencia = { cantidad: 4, meses: [] }
+    const r = toItemResponse(
+      { ...row, compras: [{ id: 4, cantidad: 2, precioUnitario: null, fecha: '2026-11-01', remanente: true }] },
+      null,
+      { sugerencia, excedenteAnterior: 1 },
+    )
+    expect(r).toMatchObject({ remanente: 2, excedente_anterior: 1, sugerencia })
   })
 
   it('incluye las compras registradas, ya mapeadas', () => {
     const r = toItemResponse({ ...row, compras: [{ id: 4, itemId: 1, cantidad: 2, precioUnitario: 100, fecha: '2026-11-03', createdAt: new Date() }] }, null)
-    expect(r.compras).toEqual([{ id: 4, cantidad: 2, precio_unitario: 100, fecha: '2026-11-03' }])
+    expect(r.compras).toEqual([{ id: 4, cantidad: 2, precio_unitario: 100, fecha: '2026-11-03', remanente: false }])
   })
 
   it('compra parcial: no está completo, calcula lo que falta y lo gastado hasta ahora', () => {
     const r = toItemResponse({ ...row, cantidadComprada: 1 }, null)
-    expect(r).toMatchObject({ cantidad_comprada: 1, faltante: 2, comprado: false, total: 450, total_llevado: 150 })
+    // Sin compras, lo llevado a mano es lo que sobró: no se gastó; sólo lo que falta se valoriza.
+    expect(r).toMatchObject({ cantidad_comprada: 1, faltante: 2, comprado: false, total: 300, total_llevado: 0, remanente: 1 })
   })
 
   it('comprar de más: completo, faltante nunca negativo y el exceso se informa', () => {
@@ -608,10 +636,10 @@ describe('toItemResponse', () => {
     expect(r).toMatchObject({ rubro_id: 2, rubro: 'Almacén' })
   })
 
-  it('sin precio el total es null (no 0)', () => {
-    const r = toItemResponse({ ...row, precioUnitario: null }, null)
+  it('sin precio el total de lo que falta es null (no 0); lo sobrante no costó nada', () => {
+    const r = toItemResponse({ ...row, precioUnitario: null, cantidadComprada: 1 }, null)
     expect(r.total).toBeNull()
-    expect(r.total_llevado).toBeNull()
+    expect(r.total_llevado).toBe(0)
   })
 
   it('con compras, lo llevado es lo pagado en ellas y el total suma lo que falta al promedio', () => {
@@ -626,12 +654,125 @@ describe('toItemResponse', () => {
   })
 })
 
+describe('importesLinea con sobrante del mes anterior', () => {
+  it('el sobrante cubre lo pedido pero no suma a lo gastado (no se valoriza al precio de la línea)', () => {
+    const compras = [
+      { cantidad: 3, precioUnitario: null, remanente: true },
+      { cantidad: 2, precioUnitario: 100 },
+    ]
+    // Pedido 6, sobraron 3 + compré 2 a $100: gastado 200, falta 1 a $100.
+    expect(importesLinea({ cantidad: 6, cantidadComprada: 5, precioUnitario: 100, compras })).toEqual({ total: 300, totalLlevado: 200 })
+  })
+  it('sólo con sobrante: gastado 0 aunque la línea no tenga precio', () => {
+    expect(importesLinea({ cantidad: 2, cantidadComprada: 2, precioUnitario: null, compras: [{ cantidad: 2, precioUnitario: null, remanente: true }] }))
+      .toEqual({ total: 0, totalLlevado: 0 })
+  })
+})
+
+describe('sobrantes y consumo real', () => {
+  const l = (mes: number, anio: number, cantidad: number, cantidadComprada: number, remanente: number | null): LineaHistorial =>
+    ({ mes, anio, cantidad, cantidadComprada, remanente })
+
+  it('remanenteDeCompras: null si no se cargó (≠ 0), suma si hay varios', () => {
+    expect(remanenteDeCompras([{ cantidad: 2 }])).toBeNull()
+    expect(remanenteDeCompras([{ cantidad: 0, remanente: true }])).toBe(0)
+    expect(remanenteDeCompras([{ cantidad: 1.1, remanente: true }, { cantidad: 2.2, remanente: true }, { cantidad: 5 }])).toBe(3.3)
+  })
+
+  it('remanenteDeLinea: sin compras, lo llevado a mano es el sobrante; con compras, sólo las marcadas', () => {
+    expect(remanenteDeLinea({ cantidadComprada: 4 })).toBe(4)
+    expect(remanenteDeLinea({ cantidadComprada: 0, compras: [] })).toBeNull()
+    expect(remanenteDeLinea({ cantidadComprada: 5, compras: [{ cantidad: 5 }] })).toBeNull()
+    expect(remanenteDeLinea({ cantidadComprada: 5, compras: [{ cantidad: 2, remanente: true }, { cantidad: 3 }] })).toBe(2)
+  })
+
+  it('lineaHistorial: "Llevo" a mano sin compras cuenta como sobrante', () => {
+    expect(lineaHistorial({ mes: 12, anio: 2026, cantidad: 4, cantidadComprada: 3, compras: [] }).remanente).toBe(3)
+  })
+
+  it('lineaHistorial toma el sobrante de las compras de la línea', () => {
+    expect(lineaHistorial({ mes: 11, anio: 2026, cantidad: 4, cantidadComprada: 5, compras: [{ cantidad: 1, remanente: true }, { cantidad: 4 }] }))
+      .toEqual({ mes: 11, anio: 2026, cantidad: 4, cantidadComprada: 5, remanente: 1 })
+  })
+
+  it('consumo del mes pasado = lo que se tuvo − lo que sobró (cargado este mes)', () => {
+    // Noviembre: pedí 10, tuve 12; en diciembre cargué que sobraron 3 → usé 9.
+    const c = consumosDeArticulo([l(11, 2026, 10, 12, null), l(12, 2026, 9, 3, 3)], { mes: 12, anio: 2026 })
+    expect(c).toEqual([{ mes: 11, anio: 2026, necesitaba: 10, disponible: 12, sobro: 3, consumo: 9, agotado: false, base: 9 }])
+  })
+
+  it('sin el sobrante del mes siguiente cargado no se sabe el consumo', () => {
+    expect(consumosDeArticulo([l(11, 2026, 10, 12, null), l(12, 2026, 9, 0, null)], { mes: 12, anio: 2026 })).toEqual([])
+    // Ni si falta la línea del mes siguiente (no es consecutivo).
+    expect(consumosDeArticulo([l(10, 2026, 10, 12, null), l(12, 2026, 9, 3, 3)], { mes: 12, anio: 2026 })).toEqual([])
+  })
+
+  it('wraparound de año: el sobrante de enero cierra diciembre', () => {
+    const c = consumosDeArticulo([l(12, 2026, 5, 6, null), l(1, 2027, 5, 1, 1)], { mes: 1, anio: 2027 })
+    expect(c[0]).toMatchObject({ mes: 12, anio: 2026, consumo: 5 })
+  })
+
+  it('no mira el mes actual ni los posteriores', () => {
+    // El consumo de diciembre necesita el sobrante de enero: desde diciembre todavía no existe.
+    expect(consumosDeArticulo([l(12, 2026, 5, 6, null), l(1, 2027, 5, 1, 1)], { mes: 12, anio: 2026 })).toEqual([])
+  })
+
+  it('si se terminó (sobró 0) cuenta al menos lo que se pedía: pudo hacer falta más', () => {
+    const [c] = consumosDeArticulo([l(11, 2026, 10, 8, null), l(12, 2026, 10, 0, 0)], { mes: 12, anio: 2026 })
+    expect(c).toMatchObject({ consumo: 8, agotado: true, base: 10 })
+  })
+
+  it('omite meses sin nada disponible y datos que no cierran (sobró más de lo que se tuvo)', () => {
+    expect(consumosDeArticulo([l(11, 2026, 10, 0, null), l(12, 2026, 10, 0, 0)], { mes: 12, anio: 2026 })).toEqual([])
+    expect(consumosDeArticulo([l(11, 2026, 10, 2, null), l(12, 2026, 10, 5, 5)], { mes: 12, anio: 2026 })).toEqual([])
+  })
+
+  it('sugerencia = promedio de los últimos 3 meses medidos, redondeado hacia arriba', () => {
+    const lineas = [
+      // Cada mes se cierra con el sobrante cargado el siguiente.
+      l(8, 2026, 10, 20, null), // agosto: 20 − 0 = 20 (se terminó)
+      l(9, 2026, 10, 10, 0), // septiembre: 10 − 2 = 8
+      l(10, 2026, 10, 12, 2), // octubre: 12 − 3 = 9
+      l(11, 2026, 10, 11, 3), // noviembre: 11 − 4 = 7
+      l(12, 2026, 10, 4, 4),
+    ]
+    const s = sugerenciaCantidad(lineas, { mes: 12, anio: 2026 })
+    expect(s?.meses.map((m) => m.mes)).toEqual([11, 10, 9]) // agosto queda afuera (sólo 3)
+    expect(s?.cantidad).toBe(8) // (7 + 9 + 8) / 3 = 8
+    const s2 = sugerenciaCantidad([l(11, 2026, 10, 12, null), l(12, 2026, 10, 2.5, 2.5)], { mes: 12, anio: 2026 })
+    expect(s2?.cantidad).toBe(10) // 9,5 → 10
+  })
+
+  it('sugerencia en g: redondea al gramo sin arrastrar error de float', () => {
+    const s = sugerenciaCantidad([l(11, 2026, 1000, 1100.1, null), l(12, 2026, 1000, 300.1, 300.1)], { mes: 12, anio: 2026 })
+    expect(s?.cantidad).toBe(800)
+  })
+
+  it('sin meses medidos no hay sugerencia', () => {
+    expect(sugerenciaCantidad([l(12, 2026, 10, 0, null)], { mes: 12, anio: 2026 })).toBeNull()
+  })
+
+  it('excedenteAnterior: lo que se llevó de más el mes pasado (0 si no se pasó, null sin línea)', () => {
+    expect(excedenteAnterior([l(11, 2026, 10, 12.5, null)], { mes: 12, anio: 2026 })).toBe(2.5)
+    expect(excedenteAnterior([l(11, 2026, 10, 8, null)], { mes: 12, anio: 2026 })).toBe(0)
+    expect(excedenteAnterior([l(10, 2026, 10, 12, null)], { mes: 12, anio: 2026 })).toBeNull()
+    expect(excedenteAnterior([l(12, 2026, 5, 7, null)], { mes: 1, anio: 2027 })).toBe(2)
+  })
+
+  it('consumoDeArticulo junta sugerencia y excedente', () => {
+    const r = consumoDeArticulo([l(11, 2026, 10, 12, null), l(12, 2026, 9, 3, 3)], { mes: 12, anio: 2026 })
+    expect(r).toMatchObject({ sugerencia: { cantidad: 9 }, excedenteAnterior: 2 })
+  })
+})
+
 describe('importesLinea', () => {
   const c = (cantidad: number, precioUnitario: number | null) => ({ cantidad, precioUnitario })
 
-  it('sin compras: llevado × precio y cantidad × precio', () => {
-    expect(importesLinea({ cantidad: 3, cantidadComprada: 1, precioUnitario: 100 })).toEqual({ total: 300, totalLlevado: 100 })
-    expect(importesLinea({ cantidad: 3, cantidadComprada: 1, precioUnitario: null })).toEqual({ total: null, totalLlevado: null })
+  it('sin compras: lo llevado a mano es el sobrante (no se gastó) y el total es lo que falta × precio', () => {
+    expect(importesLinea({ cantidad: 3, cantidadComprada: 1, precioUnitario: 100 })).toEqual({ total: 200, totalLlevado: 0 })
+    expect(importesLinea({ cantidad: 3, cantidadComprada: 0, precioUnitario: 100 })).toEqual({ total: 300, totalLlevado: 0 })
+    expect(importesLinea({ cantidad: 3, cantidadComprada: 1, precioUnitario: null })).toEqual({ total: null, totalLlevado: 0 })
+    expect(importesLinea({ cantidad: 3, cantidadComprada: 4, precioUnitario: null })).toEqual({ total: 0, totalLlevado: 0 })
   })
 
   it('una compra a $0 cuesta 0: lo gastado no se infla al promedio', () => {

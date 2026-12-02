@@ -7,9 +7,9 @@ import { parseCompraBody } from '@/lib/lista-compras-compute'
  * Registra una compra de la línea (cantidad, precio opcional, fecha) y recalcula lo llevado y el
  * precio promedio. Devuelve la línea ya actualizada.
  *
- * Si la línea todavía no tenía compras pero sí una cantidad llevada cargada a mano, esa cantidad
- * (con el precio que tenía la línea) se convierte primero en una compra inicial: si no, la primera
- * compra registrada pisaría lo que ya se llevaba.
+ * Si la línea todavía no tenía compras pero sí una cantidad llevada cargada a mano, esa cantidad es
+ * **lo que sobró del mes anterior** y se convierte primero en una compra `remanente` (sin precio): si
+ * no, la primera compra registrada pisaría lo que ya se tenía.
  */
 export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
   const id = Number(params.id)
@@ -23,7 +23,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
 
   if (linea.cantidadComprada > 0 && (await prisma.listaCompraCompra.count({ where: { itemId: id } })) === 0) {
     await prisma.listaCompraCompra.create({
-      data: { itemId: id, cantidad: linea.cantidadComprada, precioUnitario: linea.precioUnitario, fecha: data.fecha },
+      data: { itemId: id, cantidad: linea.cantidadComprada, precioUnitario: null, fecha: data.fecha, remanente: true },
     })
   }
   await prisma.listaCompraCompra.create({ data: { itemId: id, ...data } })
