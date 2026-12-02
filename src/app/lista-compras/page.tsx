@@ -206,13 +206,14 @@ export default function ListaComprasPage() {
     for (const n of nuevos) {
       if (n.tipo === 'compra') {
         // El artículo ya está en el mes: se suma una compra con el precio y la fecha del ticket.
-        if (await guardarCompra(n.item_id, { cantidad: n.cantidad, precio_unitario: n.precio_unitario, fecha }, undefined, false)) compras++
+        if (await guardarCompra(n.item_id, { cantidad: n.cantidad, precio_unitario: n.precio_unitario, fecha, remanente: n.remanente }, undefined, false)) compras++
         continue
       }
-      const creada = await agregar({ nombre: n.nombre, unidad_id: n.unidad_id, rubro_id: n.rubro_id, cantidad: n.cantidad }, false)
+      // Un sobrante se da de alta pidiendo lo de siempre (`necesito`), no lo que sobró.
+      const creada = await agregar({ nombre: n.nombre, unidad_id: n.unidad_id, rubro_id: n.rubro_id, cantidad: n.necesito ?? n.cantidad }, false)
       if (!creada) continue
       agregados++
-      if ((n.comprar || n.precio_unitario != null) && await guardarCompra(creada.id, { cantidad: n.cantidad, precio_unitario: n.precio_unitario, fecha }, undefined, false)) compras++
+      if ((n.comprar || n.remanente || n.precio_unitario != null) && await guardarCompra(creada.id, { cantidad: n.cantidad, precio_unitario: n.precio_unitario, fecha, remanente: n.remanente }, undefined, false)) compras++
     }
     await recargarTodo()
     if (agregados + compras > 0) {

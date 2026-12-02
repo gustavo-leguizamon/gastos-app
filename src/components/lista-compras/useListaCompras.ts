@@ -20,6 +20,8 @@ export interface CompraInput {
   cantidad: number
   precio_unitario: number | null
   fecha: string
+  /** Lo que sobró del mes anterior: sin precio, no suma a lo gastado, admite 0. */
+  remanente?: boolean
 }
 
 export interface AltaItem {
@@ -253,7 +255,7 @@ export function useListaCompras(mes: number, anio: number) {
       })
       if (!res.ok) throw new Error()
       if (recargar) {
-        toast.success(compraId ? 'Compra actualizada' : 'Compra registrada')
+        toast.success(compraId ? 'Compra actualizada' : input.remanente ? 'Sobrante cargado' : 'Compra registrada')
         await Promise.all([load(), loadCatalogo()])
       }
       return true

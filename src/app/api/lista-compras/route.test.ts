@@ -38,6 +38,7 @@ describe('GET /api/lista-compras', () => {
     mp.listaCompraItem.findMany
       .mockResolvedValueOnce([fila])
       .mockResolvedValueOnce([{ articuloId: 7, cantidad: 1, precioUnitario: 900, mes: 10, anio: 2026 }])
+      .mockResolvedValueOnce([])
     const res = await GET(get('?mes=11&anio=2026'))
     const [lista, historico] = mp.listaCompraItem.findMany.mock.calls
     expect(lista[0].where).toEqual({ mes: 11, anio: 2026 })
@@ -50,6 +51,45 @@ describe('GET /api/lista-compras', () => {
     expect(body.items[0].referencia).toEqual({ precio_unitario: 900, cantidad: 1, mes: 10, anio: 2026 })
     // 2 × 900 de referencia, nada gastado todavía.
     expect(body.totales).toMatchObject({ items: 1, estimado: 1800, gastado: 0 })
+  })
+
+  it('sugerencia: una query del histórico hasta el mes inclusive, con los sobrantes de cada línea', async () => {
+    mp.listaCompraItem.findMany
+      .mockResolvedValueOnce([{ ...fila, cantidadComprada: 1, compras: [{ id: 3, cantidad: 1, precioUnitario: null, fecha: '2026-11-01', remanente: true }] }])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([
+        { articuloId: 7, mes: 10, anio: 2026, cantidad: 2, cantidadComprada: 4, compras: [] },
+        { articuloId: 7, mes: 11, anio: 2026, cantidad: 2, cantidadComprada: 1, compras: [{ cantidad: 1, remanente: true }] },
+      ])
+    const res = await GET(get('?mes=11&anio=2026'))
+    const consumo = mp.listaCompraItem.findMany.mock.calls[2][0]
+    expect(consumo.where).toEqual({
+      articuloId: { in: [7] },
+      OR: [{ anio: { lt: 2026 } }, { anio: 2026, mes: { lt: 11 } }, { anio: 2026, mes: 11 }],
+    })
+    expect(consumo.select.compras).toEqual({ select: { cantidad: true, remanente: true } })
+    const body = await res.json()
+    const [item] = body.items
+    // Octubre: tuve 4, sobró 1 → usé 3. Se llevó 2 de más.
+    expect(item.remanente).toBe(1)
+    expect(item.excedente_anterior).toBe(2)
+    expect(item.sugerencia).toMatchObject({ cantidad: 3, meses: [{ mes: 10, consumo: 3 }] })
+    // El sobrante no suma a lo gastado.
+    expect(body.totales.gastado).toBe(0)
+  })
+
+  it('"Llevo" a mano sin compras cuenta como el sobrante y cierra el consumo del mes pasado', async () => {
+    mp.listaCompraItem.findMany
+      .mockResolvedValueOnce([{ ...fila, mes: 12, cantidadComprada: 2, compras: [] }])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([
+        { articuloId: 7, mes: 11, anio: 2026, cantidad: 4, cantidadComprada: 5, compras: [{ cantidad: 5, remanente: false }] },
+        { articuloId: 7, mes: 12, anio: 2026, cantidad: 2, cantidadComprada: 2, compras: [] },
+      ])
+    const body = await (await GET(get('?mes=12&anio=2026'))).json()
+    // Noviembre: tuve 5, sobraron 2 (cargados a mano en diciembre) → usé 3.
+    expect(body.items[0]).toMatchObject({ remanente: 2, sugerencia: { cantidad: 3 } })
+    expect(body.totales.gastado).toBe(0)
   })
 
   it('lista vacía: no consulta el histórico', async () => {

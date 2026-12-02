@@ -130,8 +130,8 @@ parcial: sólo las claves presentes; `cantidad_comprada >= 0`; `precio_unitario:
 gana, y nunca se persiste `comprado`), `toItemResponse` (agrega `cantidad_comprada`, `faltante`,
 `comprado` derivado y `total`/`total_llevado` de `importesLinea`), `totalesLista`:
 
-- **`importesLinea`** (por línea): sin compras registradas, `total_llevado` = llevado × precio y
-  `total` = cantidad × precio. **Con compras**, `total_llevado` = **lo realmente pagado** (Σ
+- **`importesLinea`** (por línea): sin compras registradas, lo llevado a mano es el **sobrante del mes anterior**: `total_llevado` = 0 y
+  `total` = lo que falta × precio. **Con compras**, `total_llevado` = **lo realmente pagado** (Σ
   `cantidad × precio` de cada compra: una compra a $0 cuesta 0, aunque el promedio no la cuente);
   las compras sin precio se valorizan al precio de la línea (sin él, `null`), y `total` =
   `total_llevado` + lo que falta × precio (comprar de más no lo baja de lo pagado).
@@ -260,8 +260,8 @@ el **promedio ponderado por cantidad**.
   precio, que pasa a rotularse "Precio promedio") y `PUT /api/lista-compras/[id]` responde **409**
   si se intenta editar `cantidad_comprada`, `comprado` o `precio_unitario`: se pisarían en la
   próxima compra. "Necesito" (la cantidad pedida), rubro y unidad se siguen editando.
-- **Primera compra sobre una línea con "Llevo" cargado a mano**: ese valor (con el precio de la
-  línea) se convierte antes en una **compra inicial**; si no, registrar la primera compra pisaría
+- **Primera compra sobre una línea con "Llevo" cargado a mano**: ese valor es el sobrante del mes
+  anterior y se convierte antes en una **compra `remanente`** sin precio; si no, registrar la primera compra pisaría
   lo que ya se llevaba. (No es atómico: son varias escrituras seguidas; si fallara a la mitad, la
   siguiente operación recalcula desde las compras que haya.)
 - **Fecha**: la manda el cliente (fecha local, `hoyLocal()`), nunca la UTC del server. `fechaValida`
@@ -271,6 +271,60 @@ el **promedio ponderado por cantidad**.
   o, si no hay, la referencia); con unidad g/ml el precio se tipea por kg/litro. Un toggle
   "N compras ▾" despliega el detalle (fecha, cantidad × precio, editar/borrar) y el promedio
   ponderado. Borrar una compra pide confirmación.
+
+## Sobrantes del mes anterior y cantidad sugerida
+
+Al empezar un mes se carga **lo que ya se tiene** (lo que sobró del anterior). Con eso se sabe cuánto se
+**usó de verdad** cada mes y se sugiere cuánto pedir. Hay dos maneras de cargarlo (`remanenteDeLinea`):
+
+1. **A mano en "Llevo"**, antes de registrar compras: en una línea **sin compras**, lo llevado a mano **es** el
+   sobrante. Por eso no cuesta nada (`importesLinea`: `total_llevado` 0 y `total` = lo que falta × precio) y,
+   al registrar la primera compra, se convierte en una compra `remanente` sin precio (antes se convertía en una
+   compra común con el precio de la línea). Lo mismo vale para el tilde y los +/−: sin compras, todo lo llevado a
+   mano es sobrante.
+2. **Como compra marcada como sobrante** (`ListaCompraCompra.remanente`, migración
+   `20261202120000_lista_compras_compra_remanente/`, aditiva con default `false`), desde "Registrar compra" o
+   "Varias compras". Sirve para cargar el sobrante cuando la línea ya tiene compras, o para declarar 0.
+
+Una **compra sin precio** (no marcada) sigue siendo algo que se consiguió en el mes sin comprarlo (regalo, etc.):
+suma a lo llevado y al consumo como cualquier compra. Para que no sume a lo gastado, cargarla con precio 0.
+
+- **Qué hace un sobrante**: cuenta en "Llevo" como cualquier compra (cubre lo pedido, así "Faltan" ya lo
+  descuenta) pero **no tiene precio** (`parseCompraBody` lo descarta), **no entra al promedio** y **no suma a lo
+  gastado** (`importesLinea` lo saltea: antes una compra sin precio se valorizaba al precio de la línea, lo que
+  inflaba el gastado con lo que se pagó el mes pasado). Admite **0** = "no sobró nada", que es un dato (cierra
+  el consumo del mes pasado) y distinto de no haberlo cargado (`remanente: null` en la línea: sin compras y
+  "Llevo" en 0, o con compras y ninguna marcada).
+- **Consumo real** (`consumosDeArticulo`): el del mes M = lo que se tuvo en M (`cantidadComprada`: sobrante
+  previo + compras) − el sobrante cargado en **M+1** (consecutivo, con wraparound de año). Por eso el sobrante
+  cargado este mes cierra el mes pasado. Se omite un mes sin línea siguiente, sin sobrante cargado, sin nada
+  disponible (no se compró: no se sabe si hacía falta) o en el que sobró más de lo que se tuvo (datos que no
+  cierran). Si **se terminó** (sobró 0) lo usado es un piso — pudo hacer falta más —, así que para sugerir cuenta
+  **al menos lo que se pedía** (`base`).
+- **Sugerencia** (`sugerenciaCantidad`): promedio de la `base` de los últimos `MESES_SUGERENCIA` (3) meses
+  medidos, redondeado **hacia arriba** al entero (en g/ml, al gramo; mejor que sobre a que falte). `null` sin
+  ningún mes medido. No se persiste: `GET /api/lista-compras` y `cargarItemResponse` la calculan con
+  `historialConsumo` (`lista-compras-db.ts`: una query de las líneas hasta el mes inclusive con **todas** sus
+  compras, porque sin compras el sobrante es lo llevado a mano). La API la expone como `sugerencia`, junto con `remanente` y `excedente_anterior`.
+- **`excedente_anterior`** (`excedenteAnterior`): lo que se llevó de más el mes anterior (llevado − pedido, piso
+  0; `null` si no estuvo en la lista). Es el sobrante "esperado" si se hubiera usado justo lo pedido, y se
+  **precarga** al cargar un sobrante para corregirlo con lo que quedó de verdad.
+- **Pantalla**:
+  - Bajo la referencia de cada fila: "Sobró del mes pasado: X" (si se cargó) y "**Sugerido: 9 un** · usaste 9 en 11/2026" (`Sugerencia` en
+    `FilaLista`), con el detalle de cada mes en el tooltip (tuviste / sobró / usaste / pediste, y si se
+    terminó). **Usar** copia la sugerencia a "Necesito"; no aparece si ya es la misma. En color si difiere.
+  - **Registrar compra** tiene el interruptor "Es lo que sobró del mes anterior" (`CompraDialog`): oculta el
+    precio, acepta 0 y precarga `excedente_anterior`. Al editar una compra se puede marcar/desmarcar (así se
+    corrigen los sobrantes cargados antes como compras sin precio).
+  - **Varias compras** tiene el mismo interruptor (`ImagenDialog` manual, modo sobrantes): es la carga de
+    inicio de mes. Sin precio, 0 válido, precarga `excedente_anterior` de cada artículo. Si el artículo no está
+    en la lista del mes se da de alta pidiendo su **última cantidad** (`ImportItem.necesito`) con lo que sobró
+    ya llevado.
+  - En el detalle de compras el sobrante se ve como "· sobrante del mes anterior" y no entra al promedio.
+- Flujo sugerido: copiar del mes anterior → cargar lo que sobró (Varias compras, modo sobrantes) → ajustar
+  "Necesito" con las sugerencias.
+- Los sobrantes cargados **antes** de este cambio a mano en "Llevo" ya cuentan solos. Los que se cargaron como
+  compras sin precio comunes hay que editarlos y marcar el interruptor.
 
 ## Alertas de cantidad (lo llevado vs. lo pedido)
 
