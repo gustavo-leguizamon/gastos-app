@@ -111,6 +111,7 @@ export default function PromocionesHoyAlert({ habilitado }: Props) {
                         <Typography variant="caption" color="text.secondary">{fmtARS(prox.monto)} vence primero</Typography>
                       )}
                     </Box>
+                    <MediosPromo promo={p} size={20} sinModalidad />
                     {prox && <VencimientoChip venceEl={prox.vence_el} hoy={hoy} />}
                     <Typography fontWeight={800} color="primary.main" sx={{ ml: 'auto' }}>{fmtARS(p.saldo.disponible)}</Typography>
                   </Box>

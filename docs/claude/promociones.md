@@ -91,7 +91,7 @@ Para no perder un reintegro por no usarlo a tiempo, cada reintegro puede llevar 
 Al entrar a la pantalla principal de gastos sale un popup "Promociones" con:
 
 - **Vigentes hoy**: las promos activas, vigentes en el mes y que valen el día de la semana de hoy, **con tope por aprovechar** (las de tope agotado no interrumpen), ordenadas por disponible, con "Podés recuperar $X · gastando $Y más".
-- **Saldo de reintegros para usar**: las promos con saldo a favor > 0 (con o sin vencimiento cargado), la que vence antes primero, con el chip del próximo vencimiento y el total.
+- **Saldo de reintegros para usar**: las promos con saldo a favor > 0 (con o sin vencimiento cargado), la que vence antes primero, con los medios de pago de la promo (`MediosPromo` con `sinModalidad`: banco con marca y efectivo, sin los iconos de presencial/virtual), el chip del próximo vencimiento y el total.
 
 La selección la hace `avisoPromociones(promos, reintegros, hoy)` (pura, en `promociones-compute.ts`); si no hay ninguna de las dos cosas no abre. Mira siempre el **mes de hoy** (`GET /api/promociones?mes=&anio=` con la fecha local + `GET /api/promociones/vencimientos`), no el período elegido en el dashboard. Sale **cada vez que se entra** a `/gastos` (se monta en cada navegación, sin `localStorage` ni descarte persistente; cerrarlo sólo lo oculta hasta la próxima entrada). Para no apilar dos diálogos, espera a que se cierre `VencimientosHoyAlert` (prop `onDone`, que también se llama si no había vencimientos o falló el fetch).
 
