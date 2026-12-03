@@ -8,8 +8,19 @@ import LanguageIcon from '@mui/icons-material/Language'
 import TarjetaConMarca from '@/components/shared/TarjetaConMarca'
 import type { Promocion } from '@/lib/types'
 
-/** Los medios con los que vale una promo: un logo por tarjeta y un billete si vale en efectivo. */
-export default function MediosPromo({ promo, size = 20 }: { promo: Pick<Promocion, 'tarjetas' | 'efectivo' | 'modalidad'>; size?: number }) {
+/**
+ * Los medios con los que vale una promo: un logo por tarjeta y un billete si vale en efectivo.
+ * Con `sinModalidad` no se dibujan los iconos de presencial/virtual.
+ */
+export default function MediosPromo({
+  promo,
+  size = 20,
+  sinModalidad = false,
+}: {
+  promo: Pick<Promocion, 'tarjetas' | 'efectivo' | 'modalidad'>
+  size?: number
+  sinModalidad?: boolean
+}) {
   return (
     <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, flexWrap: 'wrap' }}>
       {promo.tarjetas.map(t => <TarjetaConMarca key={t.id} t={t} size={size} />)}
@@ -18,10 +29,10 @@ export default function MediosPromo({ promo, size = 20 }: { promo: Pick<Promocio
           <PaymentsIcon sx={{ fontSize: size, color: 'success.main' }} />
         </Tooltip>
       )}
-      {promo.modalidad !== 'virtual' && (
+      {!sinModalidad && promo.modalidad !== 'virtual' && (
         <Tooltip title="Presencial"><StorefrontIcon sx={{ fontSize: size, color: 'text.secondary' }} /></Tooltip>
       )}
-      {promo.modalidad !== 'presencial' && (
+      {!sinModalidad && promo.modalidad !== 'presencial' && (
         <Tooltip title="Virtual"><LanguageIcon sx={{ fontSize: size, color: 'info.main' }} /></Tooltip>
       )}
     </Box>
