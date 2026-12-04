@@ -835,3 +835,65 @@ export function totalesLista(
   }
   return { items: items.length, comprados, parciales, excedidos, pendientes: items.length - comprados, gastado, estimado, sin_precio: sinPrecio }
 }
+
+// ─── Calculadora de precio ───────────────────────────────────────────────────────────────────
+//
+// Para decidir en el súper si una presentación conviene: con el precio sugerido del artículo
+// (por g/ml, como se guarda) se calcula cuánto debería salir la cantidad que se está mirando y,
+// si se carga lo que cuesta esa presentación, se compara. Nada se persiste.
+
+export interface PrecioSugerido {
+  /** Por la unidad de la línea (g/ml/un), como se guarda. */
+  precio_unitario: number
+  /** `linea` = el precio del mes (o el promedio de sus compras); `referencia` = la última compra anterior. */
+  origen: 'linea' | 'referencia'
+}
+
+/** Precio con el que se calcula: el de la línea si tiene, si no el de la última compra; `null` sin ninguno. */
+export function precioSugerido(item: {
+  precio_unitario: number | null
+  referencia: { precio_unitario: number } | null
+}): PrecioSugerido | null {
+  if (item.precio_unitario != null) return { precio_unitario: item.precio_unitario, origen: 'linea' }
+  if (item.referencia) return { precio_unitario: item.referencia.precio_unitario, origen: 'referencia' }
+  return null
+}
+
+export type Conveniencia = 'conviene' | 'no_conviene' | 'igual'
+
+export interface ComparacionPresentacion {
+  /** Lo que debería salir la cantidad al precio sugerido (a centavos). */
+  precio_esperado: number
+  /** Precio de la presentación ÷ cantidad, por la unidad de la línea; `null` sin precio cargado. */
+  precio_unitario_presentacion: number | null
+  /** Precio de la presentación − esperado (negativo = más barata). */
+  diferencia: number | null
+  /** Diferencia en % sobre lo esperado; `null` sin precio o con esperado 0. */
+  diferencia_pct: number | null
+  conveniencia: Conveniencia | null
+}
+
+/**
+ * Cuánto debería salir `cantidad` (en la unidad de la línea) al precio sugerido y, con el precio de
+ * la presentación, si conviene: más barata que lo esperado → `conviene`; dentro del centavo →
+ * `igual`. `null` si la cantidad no es > 0 o el precio sugerido no es válido.
+ */
+export function compararPresentacion(
+  precioUnitario: number,
+  cantidad: number,
+  precioPresentacion: number | null,
+): ComparacionPresentacion | null {
+  if (!Number.isFinite(cantidad) || cantidad <= 0 || !Number.isFinite(precioUnitario) || precioUnitario < 0) return null
+  const esperado = Math.round(precioUnitario * cantidad * 100) / 100
+  if (precioPresentacion == null || !Number.isFinite(precioPresentacion) || precioPresentacion < 0) {
+    return { precio_esperado: esperado, precio_unitario_presentacion: null, diferencia: null, diferencia_pct: null, conveniencia: null }
+  }
+  const diferencia = Math.round((precioPresentacion - esperado) * 100) / 100
+  return {
+    precio_esperado: esperado,
+    precio_unitario_presentacion: precioPresentacion / cantidad,
+    diferencia,
+    diferencia_pct: esperado === 0 ? null : (diferencia / esperado) * 100,
+    conveniencia: Math.abs(diferencia) < 0.01 ? 'igual' : diferencia < 0 ? 'conviene' : 'no_conviene',
+  }
+}

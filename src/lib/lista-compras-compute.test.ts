@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import {
   ultimosDeArticulo,
+  precioSugerido,
+  compararPresentacion,
   precargaCompra,
   parseItemBody,
   parseItemPatch,
@@ -942,5 +944,60 @@ describe('precargaCompra', () => {
     expect(precargaCompra(null, art)).toEqual({ cantidad: 4, precio_unitario: 800 })
     expect(precargaCompra(null, { ultima_cantidad: null, ultimo_precio: null })).toEqual({ cantidad: null, precio_unitario: null })
     expect(precargaCompra(null, null)).toEqual({ cantidad: null, precio_unitario: null })
+  })
+})
+
+describe('precioSugerido', () => {
+  it('usa el precio de la línea antes que la referencia', () => {
+    expect(precioSugerido({ precio_unitario: 5, referencia: { precio_unitario: 4 } })).toEqual({ precio_unitario: 5, origen: 'linea' })
+  })
+  it('sin precio en la línea cae a la referencia; sin nada, null', () => {
+    expect(precioSugerido({ precio_unitario: null, referencia: { precio_unitario: 4 } })).toEqual({ precio_unitario: 4, origen: 'referencia' })
+    expect(precioSugerido({ precio_unitario: null, referencia: null })).toBeNull()
+  })
+  it('un precio 0 es válido (no cae a la referencia)', () => {
+    expect(precioSugerido({ precio_unitario: 0, referencia: { precio_unitario: 4 } })?.origen).toBe('linea')
+  })
+})
+
+describe('compararPresentacion', () => {
+  // $5.000/kg guardado como $5 por g.
+  it('sin precio de la presentación: sólo lo esperado', () => {
+    expect(compararPresentacion(5, 250, null)).toEqual({
+      precio_esperado: 1250, precio_unitario_presentacion: null, diferencia: null, diferencia_pct: null, conveniencia: null,
+    })
+  })
+  it('más cara que lo esperado → no conviene, con la diferencia y el precio por g', () => {
+    const r = compararPresentacion(5, 250, 1500)!
+    expect(r.precio_esperado).toBe(1250)
+    expect(r.diferencia).toBe(250)
+    expect(r.diferencia_pct).toBeCloseTo(20)
+    expect(r.precio_unitario_presentacion).toBe(6)
+    expect(r.conveniencia).toBe('no_conviene')
+  })
+  it('más barata → conviene (diferencia negativa)', () => {
+    const r = compararPresentacion(5, 250, 1000)!
+    expect(r.diferencia).toBe(-250)
+    expect(r.diferencia_pct).toBeCloseTo(-20)
+    expect(r.conveniencia).toBe('conviene')
+  })
+  it('igual dentro del centavo, sin ruido de floats', () => {
+    expect(compararPresentacion(0.1, 3, 0.3)!.conveniencia).toBe('igual')
+  })
+  it('redondea lo esperado a centavos', () => {
+    expect(compararPresentacion(6.698, 333, null)!.precio_esperado).toBe(2230.43)
+  })
+  it('cantidad no positiva o precio inválido → null', () => {
+    expect(compararPresentacion(5, 0, 100)).toBeNull()
+    expect(compararPresentacion(5, -1, 100)).toBeNull()
+    expect(compararPresentacion(NaN, 10, 100)).toBeNull()
+  })
+  it('precio sugerido 0: sin porcentaje', () => {
+    const r = compararPresentacion(0, 10, 50)!
+    expect(r.diferencia_pct).toBeNull()
+    expect(r.conveniencia).toBe('no_conviene')
+  })
+  it('precio de presentación negativo o NaN se ignora', () => {
+    expect(compararPresentacion(5, 250, NaN)!.conveniencia).toBeNull()
   })
 })
