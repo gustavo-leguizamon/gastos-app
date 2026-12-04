@@ -367,6 +367,25 @@ Al cambiar de modo con un número ya tipeado, el campo se **convierte** (`entrad
 centavos) en vez de reinterpretarlo. En modo total hace falta la cantidad: sin ella no se calcula
 (`null`, nunca `Infinity`) y se avisa. Un total de 0 es válido (precio 0).
 
+## Calculadora de precio (¿conviene esta presentación?)
+
+Botón con ícono de calculadora en cada fila (escritorio: antes de "Registrar compra"; celular: al
+lado del tacho, en el encabezado) que abre `CalculadoraPrecio`. Sirve en el súper para comparar
+una presentación (250 g, 500 ml, un pack) contra el precio que ya se conoce del artículo:
+
+- **Precio sugerido** (`precioSugerido`): el de la línea del mes (o el promedio de sus compras) y,
+  si no tiene, el de la **última compra** (`referencia`). Sin ninguno el botón queda deshabilitado
+  (con tooltip). Se muestra por kg/l/m en g/ml/mm y aclara de dónde sale.
+- **Cantidad** con el mismo selector g | kg de `CampoCantidad`; arranca en la unidad chica (las
+  presentaciones se leen en g/ml) y elegir kg acá **no** cambia la preferencia del artículo.
+- Resultado en vivo (`compararPresentacion`, pura y testeada): **cuánto debería salir** esa cantidad
+  al precio sugerido (a centavos) y, si se carga el **precio de góndola** (opcional), su precio por
+  kg/l, la diferencia en $ y % y el veredicto: `conviene` (más barata), `no_conviene` o `igual`
+  (dentro del centavo). Ejemplo: sugerido $5.000/kg, 250 g → $1.250; si la góndola dice $1.500 →
+  $6.000/kg, no conviene, $250 más (20%).
+
+No guarda nada ni toca la API.
+
 ## Cargar artículos desde una imagen (OCR)
 
 Botón **"Desde imagen"** (escritorio) / icono de cámara (celular) junto a "Unidades y rubros": abre
