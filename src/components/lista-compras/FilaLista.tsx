@@ -13,13 +13,15 @@ import Typography from '@mui/material/Typography'
 import { alpha, type Theme } from '@mui/material/styles'
 import AddIcon from '@mui/icons-material/Add'
 import AddShoppingCartIcon from '@mui/icons-material/AddShoppingCart'
+import CalculateIcon from '@mui/icons-material/Calculate'
 import DeleteIcon from '@mui/icons-material/Delete'
 import EditIcon from '@mui/icons-material/Edit'
 import RemoveIcon from '@mui/icons-material/Remove'
 import toast from 'react-hot-toast'
 import TextField from '@/components/shared/AppTextField'
-import { aCantidadBase, ajustarLlevo, aPrecioBase, desdeCantidadBase, desdePrecioBase, textoAlCambiarUnidad, variacionPrecio } from '@/lib/lista-compras-compute'
+import { aCantidadBase, ajustarLlevo, aPrecioBase, desdeCantidadBase, desdePrecioBase, precioSugerido, textoAlCambiarUnidad, variacionPrecio } from '@/lib/lista-compras-compute'
 import type { ListaCompraCompra, ListaCompraItem } from '@/lib/types'
+import CalculadoraPrecio from './CalculadoraPrecio'
 import CampoCantidad from './CampoCantidad'
 import CatalogoSelect from './CatalogoSelect'
 import { fmtARS, fmtCantidad, fmtPrecioUnitario, parseNum, precioCampo } from './formato'
@@ -288,6 +290,27 @@ function PreciosPorUnidad({ item, horizontal }: { item: ListaCompraItem; horizon
   )
 }
 
+/**
+ * Botón de la calculadora de precio (cuánto debería salir otra cantidad al precio sugerido y si
+ * conviene) con su diálogo. Sin precio del mes ni compra anterior no hay con qué calcular.
+ */
+function BotonCalculadora({ item, size }: { item: ListaCompraItem; size?: 'small' | 'medium' }) {
+  const [abierta, setAbierta] = useState(false)
+  const hay = precioSugerido(item) != null
+  return (
+    <>
+      <Tooltip title={hay ? 'Calcular el precio de otra cantidad y ver si conviene' : 'Sin precio para calcular (cargá uno o registrá una compra)'}>
+        <span>
+          <IconButton size={size} onClick={() => setAbierta(true)} disabled={!hay} aria-label={`Calcular precio de ${item.nombre}`}>
+            <CalculateIcon fontSize={size === 'small' ? 'small' : 'medium'} />
+          </IconButton>
+        </span>
+      </Tooltip>
+      {hay && <CalculadoraPrecio open={abierta} item={item} onClose={() => setAbierta(false)} />}
+    </>
+  )
+}
+
 /** Barra de progreso + "Faltan X u" cuando la compra está en curso o completa. */
 function Progreso({ item, progreso }: { item: ListaCompraItem; progreso: number }) {
   const estado = item.estado_cantidad
@@ -523,6 +546,7 @@ function FilaEscritorio({ item, unidades, rubros, onCrearUnidad, onCrearRubro, o
           </Typography>
         )}
       </Typography>
+      <BotonCalculadora item={item} size="small" />
       <Tooltip title="Registrar una compra (cantidad, precio y fecha)">
         <IconButton size="small" color="primary" onClick={() => onRegistrarCompra(item)} aria-label="Registrar compra">
           <AddShoppingCartIcon fontSize="small" />
@@ -577,6 +601,9 @@ function FilaCompacta({ item, unidades, rubros, onCrearUnidad, onCrearRubro, onC
         />
         <Box sx={{ flex: 1, minWidth: 0 }}>
           <NombreArticulo item={item} editando={editandoArticulo} onEditar={() => setEditandoArticulo((v) => !v)} variant="body1" />
+        </Box>
+        <Box sx={{ mt: -0.5 }}>
+          <BotonCalculadora item={item} />
         </Box>
         <IconButton onClick={() => onEliminar(item)} aria-label="Quitar de este mes" sx={{ mt: -0.5, mr: -1 }}>
           <DeleteIcon />
