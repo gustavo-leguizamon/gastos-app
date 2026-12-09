@@ -27,7 +27,7 @@ import DeleteIcon from '@mui/icons-material/Delete'
 import CloseIcon from '@mui/icons-material/Close'
 import toast from 'react-hot-toast'
 import ConfirmDialog from '@/components/shared/ConfirmDialog'
-import { computeMovimientos, resumenInversion, serieEvolucion } from '@/lib/inversiones-compute'
+import { computeMovimientos, resumenInversion, saldoPrevio, serieEvolucion } from '@/lib/inversiones-compute'
 import ResumenInversionCards from '@/components/inversiones/ResumenInversionCards'
 import EvolucionInversionChart from '@/components/inversiones/EvolucionInversionChart'
 import AppSelect from '@/components/shared/AppSelect'
@@ -110,17 +110,13 @@ export default function InversionesPage() {
     }
     let montoActualResolved: number
     if (montoActual === '') {
-      const lastByDate = [...movimientos]
-        .filter(m => !editingId || m.id !== editingId)
-        .sort((a, b) => {
-          if (a.fecha !== b.fecha) return b.fecha.localeCompare(a.fecha)
-          return b.id - a.id
-        })[0]
-      if (!lastByDate) {
+      // Saldo después del movimiento anterior a esta fecha (ver `saldoPrevio`).
+      const previo = saldoPrevio(movimientos, fecha, editingId)
+      if (previo === null) {
         toast.error('No hay movimientos previos: cargá un Monto actual')
         return
       }
-      montoActualResolved = lastByDate.monto_actual
+      montoActualResolved = previo
     } else {
       montoActualResolved = Number(montoActual)
     }
