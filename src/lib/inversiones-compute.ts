@@ -46,6 +46,34 @@ export function computeMovimientos(movimientos: Movimiento[]): MovimientoCalcula
   })
 }
 
+/**
+ * Saldo con el que arranca un movimiento cuando no se carga "Monto actual": el saldo
+ * **después** del movimiento anterior (`monto_actual + movimiento`), no su `monto_actual`
+ * — ése es el saldo de antes, y tomarlo descartaba el depósito/retiro previo (un retiro
+ * de 1500 seguido de un depósito de 25 volvía a partir del saldo previo al retiro).
+ *
+ * "Anterior" es por posición cronológica (fecha asc, id asc), no el último cargado: un
+ * movimiento con fecha pasada arranca del saldo de esa fecha. Un alta va después de los
+ * del mismo día; al editar, `editingId` excluye la propia fila y desempata por su id.
+ * `null` si no hay movimiento anterior.
+ */
+export function saldoPrevio(
+  movimientos: Movimiento[],
+  fecha: string,
+  editingId: number | null = null,
+): number | null {
+  const anteriores = (movimientos ?? []).filter((m) => {
+    if (editingId !== null && m.id === editingId) return false
+    if (m.fecha !== fecha) return m.fecha < fecha
+    return editingId === null || m.id < editingId
+  })
+  if (anteriores.length === 0) return null
+  const ultimo = anteriores.reduce((a, b) =>
+    a.fecha !== b.fecha ? (b.fecha > a.fecha ? b : a) : b.id > a.id ? b : a,
+  )
+  return r2(ultimo.monto_actual + ultimo.movimiento)
+}
+
 export interface ResumenInversion {
   /** Saldo del último movimiento. 0 si no hay ninguno. */
   saldo_actual: number
