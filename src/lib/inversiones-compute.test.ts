@@ -7,6 +7,7 @@ import {
   toInversionResponse,
   parseDescripcionMovimiento,
   toMovimientoResponse,
+  saldoPrevio,
 } from './inversiones-compute'
 import type { Movimiento } from './types'
 
@@ -263,5 +264,41 @@ describe('toMovimientoResponse', () => {
       movimiento: 0, descripcion: null, createdAt: new Date(),
     })
     expect(r.descripcion).toBeNull()
+  })
+})
+
+describe('saldoPrevio', () => {
+  it('toma el saldo después del movimiento anterior, no el de antes', () => {
+    // El caso del bug: retiro de 1500 y después un depósito → arranca de 2387.63.
+    const movs = [
+      mov({ id: 1, fecha: '2026-12-04', monto_actual: 3887.63, movimiento: 0 }),
+      mov({ id: 2, fecha: '2026-12-09', monto_actual: 3887.63, movimiento: -1500 }),
+    ]
+    expect(saldoPrevio(movs, '2026-12-09')).toBe(2387.63)
+  })
+
+  it('sin movimientos anteriores devuelve null', () => {
+    expect(saldoPrevio([], '2026-12-09')).toBeNull()
+    expect(saldoPrevio([mov({ fecha: '2026-12-10' })], '2026-12-09')).toBeNull()
+  })
+
+  it('usa el anterior a la fecha, no el último cargado', () => {
+    const movs = [
+      mov({ id: 1, fecha: '2026-01-01', monto_actual: 100, movimiento: 50 }),
+      mov({ id: 2, fecha: '2026-03-01', monto_actual: 500, movimiento: 0 }),
+    ]
+    expect(saldoPrevio(movs, '2026-02-01')).toBe(150)
+  })
+
+  it('al editar excluye la propia fila y desempata por id en el mismo día', () => {
+    const movs = [
+      mov({ id: 1, fecha: '2026-01-01', monto_actual: 100, movimiento: 10 }),
+      mov({ id: 2, fecha: '2026-01-05', monto_actual: 110, movimiento: -20 }),
+      mov({ id: 3, fecha: '2026-01-05', monto_actual: 90, movimiento: 5 }),
+    ]
+    expect(saldoPrevio(movs, '2026-01-05', 3)).toBe(90)
+    expect(saldoPrevio(movs, '2026-01-05', 2)).toBe(110)
+    // Un alta del mismo día va después de todos los existentes.
+    expect(saldoPrevio(movs, '2026-01-05')).toBe(95)
   })
 })
