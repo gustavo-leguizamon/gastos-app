@@ -25,7 +25,7 @@ import AsociarGastosDialog from '@/components/promociones/AsociarGastosDialog'
 import UsoPromoDialog from '@/components/promociones/UsoPromoDialog'
 import { useGastosStore } from '@/store/gastosStore'
 import { shiftMonth } from '@/lib/fechas'
-import { DIAS_SEMANA, coincideModalidad, diaSemanaDeFecha, ordenarPorDisponible, promosDelDia, textoFaltaTope, textoReintegro, totalesPromociones } from '@/lib/promociones-compute'
+import { DIAS_SEMANA, coincideModalidad, diaSemanaDeFecha, ordenarPorDisponible, promosDeHoy, textoFaltaTope, textoReintegro, totalesPromociones } from '@/lib/promociones-compute'
 import type { FiltroModalidad } from '@/lib/promociones-compute'
 import ToggleButton from '@mui/material/ToggleButton'
 import ToggleButtonGroup from '@mui/material/ToggleButtonGroup'
@@ -114,8 +114,8 @@ export default function PromocionesPage() {
     return [...ordenarPorDisponible(promos.filter(efectivas)), ...promos.filter(p => !efectivas(p))]
   }, [promos])
   const deHoy = useMemo(
-    () => (esMesActual && diaHoy != null ? ordenarPorDisponible(promosDelDia(promos, diaHoy)) : []),
-    [promos, esMesActual, diaHoy],
+    () => (esMesActual ? ordenarPorDisponible(promosDeHoy(promos, hoy)) : []),
+    [promos, esMesActual, hoy],
   )
 
   const abrirNueva = () => { setEditando(null); setDialogAbierto(true) }
