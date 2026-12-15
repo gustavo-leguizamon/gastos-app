@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 vi.mock('@/lib/db', () => ({
   prisma: {
-    gasto: { findUnique: vi.fn(), findFirst: vi.fn(), create: vi.fn() },
+    gasto: { findUnique: vi.fn(), findFirst: vi.fn(), create: vi.fn(), update: vi.fn() },
     gastoItem: { create: vi.fn() },
   },
 }))
@@ -94,5 +94,24 @@ describe('POST /api/gastos/copiar', () => {
     expect(await res.json()).toEqual({ merged: true, gasto_id: 50, added_items: 1 })
     expect(mp.gasto.create).not.toHaveBeenCalled()
     expect(mp.gastoItem.create.mock.calls[0][0].data).toMatchObject({ gastoId: 50, conceptoId: 23, cuotaActual: 2 })
+  })
+
+  it('merge: agrega las notas del origen a las del destino sin pisarlas', async () => {
+    mp.gasto.findUnique.mockResolvedValue(resumen({ notas: 'nota del origen', items: [] }))
+    mp.gasto.findFirst.mockResolvedValue({ id: 50, notas: 'nota del destino', items: [] })
+
+    await POST(req({ source_id: 7, mes: 12, anio: 2026 }))
+    expect(mp.gasto.update).toHaveBeenCalledWith({ where: { id: 50 }, data: { notas: 'nota del destino\nnota del origen' } })
+  })
+
+  it('merge: no actualiza si el origen no tiene notas o el destino ya las tiene', async () => {
+    mp.gasto.findUnique.mockResolvedValue(resumen({ notas: null, items: [] }))
+    mp.gasto.findFirst.mockResolvedValue({ id: 50, notas: 'x', items: [] })
+    await POST(req({ source_id: 7, mes: 12, anio: 2026 }))
+
+    mp.gasto.findUnique.mockResolvedValue(resumen({ notas: 'x', items: [] }))
+    await POST(req({ source_id: 7, mes: 12, anio: 2026 }))
+
+    expect(mp.gasto.update).not.toHaveBeenCalled()
   })
 })
