@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/db'
+import { mergeNotas } from '@/lib/notas-merge'
 
 // Lógica de "Copiar" un gasto a otro mes, compartida por `POST /api/gastos/copiar` (los
 // dialogs de copia) y el cron `GET /api/cron/copiar-tarjetas` (copia automática del resumen
@@ -20,7 +21,8 @@ export function nextCuota(item: { cuotaActual: number | null; cuotasTotales: num
 /**
  * Copia un gasto (+ sub-items) al mes/año destino con merge:
  * - Si ya existe un gasto en el destino (mismo concepto + mes + año + casa), no crea uno
- *   nuevo: agrega sólo los sub-items que no existan ya (por conceptoId).
+ *   nuevo: agrega sólo los sub-items que no existan ya (por conceptoId) y suma las notas del
+ *   origen a las del destino sin pisarlas (`mergeNotas`).
  * - Si no existe, crea el gasto (reset de pagos/montos, confirmado=false) y todos sus sub-items.
  * - Para gastos `esTarjeta`, sólo se consideran sub-items con cuotas pendientes.
  * - Gasto y sub-items en cuotas no finalizadas se copian con cuotaActual + 1.
@@ -69,6 +71,11 @@ export async function copiarGasto(sourceId: number, mes: number, anio: number): 
     const existentesConcepto = new Set(existente.items.map(i => i.conceptoId))
     const nuevos = candidatos.filter(i => !existentesConcepto.has(i.conceptoId))
     await Promise.all(nuevos.map(i => prisma.gastoItem.create({ data: itemCreateData(i, existente.id) })))
+    // Notas: se agregan a las del destino sin pisarlas (ni duplicarlas si ya estaban).
+    const notas = mergeNotas(existente.notas, source.notas)
+    if (notas !== null) {
+      await prisma.gasto.update({ where: { id: existente.id }, data: { notas } })
+    }
     return { status: 'merged', gasto_id: existente.id, added_items: nuevos.length }
   }
 
