@@ -957,6 +957,21 @@ export function promosDelDia<T extends { activa: boolean; vigente?: boolean; dia
   return promos.filter(p => p.activa && p.vigente !== false && p.dias.includes(dia))
 }
 
+/**
+ * Las promos que valen **hoy** (`YYYY-MM-DD`): las del día de la semana (`promosDelDia`) cuya
+ * vigencia incluye la fecha exacta. `vigente` es por ciclo (¿vale en *algún* día del mes?), así
+ * que una promo que terminó el 8 sigue "vigente" el resto del mes: para hoy hay que mirar el día.
+ * Fecha inválida → `[]`.
+ */
+export function promosDeHoy<
+  T extends { activa: boolean; vigente?: boolean; dias: number[]; vigente_desde?: string | null; vigente_hasta?: string | null },
+>(promos: T[], hoy: string): T[] {
+  const dia = diaSemanaDeFecha(hoy)
+  if (dia == null) return []
+  return promosDelDia(promos, dia).filter(p =>
+    fechaEnVigencia({ vigenteDesde: p.vigente_desde, vigenteHasta: p.vigente_hasta }, hoy))
+}
+
 /** La grilla semanal: siempre 7 columnas (lunes a domingo), con las promos de cada día. */
 export function semanaPromos<T extends { activa: boolean; vigente?: boolean; dias: number[] }>(promos: T[]): { dia: number; promos: T[] }[] {
   return DIAS_SEMANA.map((_, dia) => ({ dia, promos: promosDelDia(promos, dia) }))
@@ -992,14 +1007,13 @@ export function avisoPromociones<
     activa: boolean
     vigente?: boolean
     dias: number[]
+    vigente_desde?: string | null
+    vigente_hasta?: string | null
     progreso: ProgresoPromocion
     saldo?: Pick<SaldoPromocion, 'disponible' | 'proximo_vencimiento'> | null
   },
 >(promos: P[], hoy: string) {
-  const dia = diaSemanaDeFecha(hoy)
-  const deHoy = dia == null
-    ? []
-    : ordenarPorDisponible(promosDelDia(promos, dia).filter(p => p.progreso.disponible > 0))
+  const deHoy = ordenarPorDisponible(promosDeHoy(promos, hoy).filter(p => p.progreso.disponible > 0))
   const saldos = ordenarPorVencimiento(promos.filter(p => (p.saldo?.disponible ?? 0) > 0))
   return {
     deHoy,

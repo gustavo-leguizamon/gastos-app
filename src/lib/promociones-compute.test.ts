@@ -710,6 +710,20 @@ describe('avisoPromociones', () => {
     expect(r.mostrar).toBe(true)
   })
 
+  it('omite las que terminaron antes de hoy aunque sigan vigentes en el ciclo', () => {
+    const vencida = promo(1, { vigente_hasta: '2026-11-05' })
+    const arrancaDespues = promo(2, { vigente_desde: '2026-11-07' })
+    const terminaHoy = promo(3, { vigente_desde: '2026-11-01', vigente_hasta: HOY })
+    const r = avisoPromociones([vencida, arrancaDespues, terminaHoy], HOY)
+    expect(r.deHoy.map(p => p.id)).toEqual([3])
+  })
+
+  it('una promo terminada con saldo a favor sigue en los saldos', () => {
+    const r = avisoPromociones([{ ...conSaldo(1, 500), dias: [4], vigente_hasta: '2026-11-01' }], HOY)
+    expect(r.deHoy).toEqual([])
+    expect(r.saldos.map(p => p.id)).toEqual([1])
+  })
+
   it('con una fecha inválida no lista promos del día pero sí los saldos', () => {
     const r = avisoPromociones([promo(1), conSaldo(2, 100)], 'basura')
     expect(r.deHoy).toEqual([])
