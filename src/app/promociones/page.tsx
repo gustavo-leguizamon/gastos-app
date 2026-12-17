@@ -7,7 +7,9 @@ import Button from '@mui/material/Button'
 import Card from '@mui/material/Card'
 import CardContent from '@mui/material/CardContent'
 import CircularProgress from '@mui/material/CircularProgress'
+import FormControlLabel from '@mui/material/FormControlLabel'
 import IconButton from '@mui/material/IconButton'
+import Switch from '@mui/material/Switch'
 import Typography from '@mui/material/Typography'
 import AddIcon from '@mui/icons-material/Add'
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft'
@@ -25,11 +27,14 @@ import AsociarGastosDialog from '@/components/promociones/AsociarGastosDialog'
 import UsoPromoDialog from '@/components/promociones/UsoPromoDialog'
 import { useGastosStore } from '@/store/gastosStore'
 import { shiftMonth } from '@/lib/fechas'
-import { DIAS_SEMANA, coincideModalidad, diaSemanaDeFecha, ordenarPorDisponible, promosDeHoy, textoFaltaTope, textoReintegro, totalesPromociones } from '@/lib/promociones-compute'
+import { DIAS_SEMANA, coincideModalidad, completadaOVencida, diaSemanaDeFecha, ordenarPorDisponible, promosDeHoy, textoFaltaTope, textoReintegro, totalesPromociones } from '@/lib/promociones-compute'
 import type { FiltroModalidad } from '@/lib/promociones-compute'
 import ToggleButton from '@mui/material/ToggleButton'
 import ToggleButtonGroup from '@mui/material/ToggleButtonGroup'
 import type { Promocion, PromocionConProgreso, PromocionesResponse, ReintegroPromo, Tarjeta } from '@/lib/types'
+
+/** Preferencia del navegador: esconder las promos sin nada por aprovechar. */
+const CLAVE_OCULTAR = 'promociones-ocultar-terminadas'
 
 const MESES = [
   'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
@@ -66,6 +71,7 @@ export default function PromocionesPage() {
   const [tarjetas, setTarjetas] = useState<Tarjeta[]>([])
   const [loading, setLoading] = useState(true)
   const [modalidadFiltro, setModalidadFiltro] = useState<FiltroModalidad>('todas')
+  const [ocultarTerminadas, setOcultarTerminadas] = useState(false)
   const [dialogAbierto, setDialogAbierto] = useState(false)
   const [editando, setEditando] = useState<Promocion | null>(null)
   const [aBorrar, setABorrar] = useState<PromocionConProgreso | null>(null)
@@ -100,9 +106,24 @@ export default function PromocionesPage() {
   useEffect(() => { load() }, [load])
   useEffect(() => { fetch('/api/tarjetas').then(r => r.json()).then(setTarjetas).catch(() => {}) }, [])
 
+  // Se lee al montar (no en el estado inicial: el server no tiene localStorage y desajustaría el HTML).
+  useEffect(() => {
+    try { setOcultarTerminadas(localStorage.getItem(CLAVE_OCULTAR) === '1') } catch { /* sin storage: se ven todas */ }
+  }, [])
+  const cambiarOcultar = (ocultar: boolean) => {
+    setOcultarTerminadas(ocultar)
+    try { localStorage.setItem(CLAVE_OCULTAR, ocultar ? '1' : '0') } catch { /* ignorar */ }
+  }
+
   const todas = useMemo(() => data?.promociones ?? [], [data])
   const promos = useMemo(() => todas.filter(p => coincideModalidad(p, modalidadFiltro)), [todas, modalidadFiltro])
-  // Con filtro, los KPIs se recalculan sobre lo que se ve (los del server son de todas las promos).
+  const terminadas = useMemo(() => promos.filter(p => completadaOVencida(p, hoy)).length, [promos, hoy])
+  const visibles = useMemo(
+    () => (ocultarTerminadas ? promos.filter(p => !completadaOVencida(p, hoy)) : promos),
+    [promos, ocultarTerminadas, hoy],
+  )
+  // Con filtro de modalidad, los KPIs se recalculan (los del server son de todas las promos). Ocultar
+  // las terminadas no los toca: lo que ya reintegró una promo completada sigue siendo del mes.
   const t = useMemo(
     () => (data ? (modalidadFiltro === 'todas' ? data.totales : totalesPromociones(promos)) : undefined),
     [data, promos, modalidadFiltro],
@@ -111,11 +132,11 @@ export default function PromocionesPage() {
   // útil primero (activas con tope por aprovechar, después las completas y las inactivas).
   const ordenadas = useMemo(() => {
     const efectivas = (p: PromocionConProgreso) => p.activa && p.vigente
-    return [...ordenarPorDisponible(promos.filter(efectivas)), ...promos.filter(p => !efectivas(p))]
-  }, [promos])
+    return [...ordenarPorDisponible(visibles.filter(efectivas)), ...visibles.filter(p => !efectivas(p))]
+  }, [visibles])
   const deHoy = useMemo(
-    () => (esMesActual ? ordenarPorDisponible(promosDeHoy(promos, hoy)) : []),
-    [promos, esMesActual, hoy],
+    () => (esMesActual ? ordenarPorDisponible(promosDeHoy(visibles, hoy)) : []),
+    [visibles, esMesActual, hoy],
   )
 
   const abrirNueva = () => { setEditando(null); setDialogAbierto(true) }
@@ -174,18 +195,24 @@ export default function PromocionesPage() {
       {!loading && !data && <Alert severity="error">No se pudieron cargar las promociones.</Alert>}
 
       {data && todas.length > 0 && (
-        <ToggleButtonGroup
-          exclusive
-          size="small"
-          value={modalidadFiltro}
-          onChange={(_, v) => v && setModalidadFiltro(v)}
-          aria-label="Modalidad"
-          sx={{ alignSelf: 'flex-start' }}
-        >
-          <ToggleButton value="todas">Todas</ToggleButton>
-          <ToggleButton value="presencial">Presencial</ToggleButton>
-          <ToggleButton value="virtual">Virtual</ToggleButton>
-        </ToggleButtonGroup>
+        <Box sx={{ display: 'flex', alignItems: 'center', columnGap: 3, rowGap: 1, flexWrap: 'wrap' }}>
+          <ToggleButtonGroup
+            exclusive
+            size="small"
+            value={modalidadFiltro}
+            onChange={(_, v) => v && setModalidadFiltro(v)}
+            aria-label="Modalidad"
+          >
+            <ToggleButton value="todas">Todas</ToggleButton>
+            <ToggleButton value="presencial">Presencial</ToggleButton>
+            <ToggleButton value="virtual">Virtual</ToggleButton>
+          </ToggleButtonGroup>
+          <FormControlLabel
+            control={<Switch size="small" checked={ocultarTerminadas} onChange={e => cambiarOcultar(e.target.checked)} />}
+            label={`Ocultar completadas y vencidas (${terminadas})`}
+            slotProps={{ typography: { variant: 'body2' } }}
+          />
+        </Box>
       )}
 
       {data && todas.length > 0 && promos.length === 0 && (
@@ -215,7 +242,11 @@ export default function PromocionesPage() {
                   Hoy, {DIAS_SEMANA[diaHoy].toLowerCase()}
                 </Typography>
                 {deHoy.length === 0 ? (
-                  <Typography variant="body2" color="text.secondary">Hoy no hay promociones.</Typography>
+                  <Typography variant="body2" color="text.secondary">
+                    {ocultarTerminadas && promosDeHoy(promos, hoy).length > 0
+                      ? 'Hoy no quedan promociones por aprovechar.'
+                      : 'Hoy no hay promociones.'}
+                  </Typography>
                 ) : (
                   <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
                     {deHoy.map(p => {
@@ -239,9 +270,14 @@ export default function PromocionesPage() {
             </Card>
           )}
 
+          {visibles.length === 0 && (
+            <Alert severity="info">Todas las promociones están completadas o vencidas.</Alert>
+          )}
+
+          {visibles.length > 0 && (<>
           <Box>
             <Typography variant="subtitle1" fontWeight={800} gutterBottom>Semana</Typography>
-            <SemanaPromos promos={promos} hoy={esMesActual ? diaHoy : null} onSelect={abrirEditar} />
+            <SemanaPromos promos={visibles} hoy={esMesActual ? diaHoy : null} onSelect={abrirEditar} />
           </Box>
 
           <Box>
@@ -268,6 +304,7 @@ export default function PromocionesPage() {
               ))}
             </Box>
           </Box>
+          </>)}
         </>
       )}
 

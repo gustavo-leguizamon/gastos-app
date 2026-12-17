@@ -972,6 +972,28 @@ export function promosDeHoy<
     fechaEnVigencia({ vigenteDesde: p.vigente_desde, vigenteHasta: p.vigente_hasta }, hoy))
 }
 
+/**
+ * Si a la promo **ya no le queda nada por aprovechar** en el ciclo que se mira: agotó el tope
+ * (completada) o terminó su vigencia (vencida). Es lo que esconde el interruptor "Ocultar
+ * completadas y vencidas" de la página. La vigencia se mide a `hoy` si cae en el ciclo mirado
+ * (una que terminó el 8 está vencida el 17 aunque siga `vigente` en el ciclo); en otro ciclo, a
+ * su primer día: al mirar octubre desde diciembre, una que terminó en noviembre no estaba vencida.
+ * Las que todavía no empezaron y las inactivas no son ni una cosa ni la otra.
+ */
+export function completadaOVencida(
+  promo: {
+    vigente_hasta?: string | null
+    ciclo: { desde: string; hasta: string }
+    progreso: Pick<ProgresoPromocion, 'estado'>
+  },
+  hoy: string,
+): boolean {
+  if (promo.progreso.estado === 'tope_alcanzado') return true
+  const { desde, hasta } = promo.ciclo
+  const referencia = hoy >= desde && hoy <= hasta ? hoy : desde
+  return !!promo.vigente_hasta && promo.vigente_hasta < referencia
+}
+
 /** La grilla semanal: siempre 7 columnas (lunes a domingo), con las promos de cada día. */
 export function semanaPromos<T extends { activa: boolean; vigente?: boolean; dias: number[] }>(promos: T[]): { dia: number; promos: T[] }[] {
   return DIAS_SEMANA.map((_, dia) => ({ dia, promos: promosDelDia(promos, dia) }))
