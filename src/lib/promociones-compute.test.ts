@@ -8,6 +8,7 @@ import {
   textoReintegro,
   fechaEnVigencia,
   coincideModalidad,
+  completadaOVencida,
   parsePromocionBody,
   parseUsoBody,
   toPromocionResponse,
@@ -570,6 +571,48 @@ describe('semana', () => {
     })
     const orden = ordenarPorDisponible([mk(1, 99999, 1000), mk(2, 0, 500), mk(3, 0, 2000)])
     expect(orden.map(p => p.id)).toEqual([3, 2, 1])
+  })
+})
+
+describe('completadaOVencida', () => {
+  const hoy = '2026-12-17'
+  const diciembre = { desde: '2026-12-01', hasta: '2026-12-31' }
+  const mk = (over: Record<string, unknown> = {}) => ({
+    vigente_hasta: null as string | null,
+    ciclo: diciembre,
+    progreso: { estado: 'en_curso' as 'sin_uso' | 'en_curso' | 'tope_alcanzado' },
+    ...over,
+  })
+
+  it('con el tope alcanzado está completada', () => {
+    expect(completadaOVencida(mk({ progreso: { estado: 'tope_alcanzado' } }), hoy)).toBe(true)
+  })
+
+  it('con tope por aprovechar y sin fin de vigencia se sigue mostrando', () => {
+    expect(completadaOVencida(mk(), hoy)).toBe(false)
+    expect(completadaOVencida(mk({ progreso: { estado: 'sin_uso' } }), hoy)).toBe(false)
+  })
+
+  it('vencida a mitad del mes: mira el día, y el último día todavía vale', () => {
+    expect(completadaOVencida(mk({ vigente_hasta: '2026-12-16' }), hoy)).toBe(true)
+    expect(completadaOVencida(mk({ vigente_hasta: '2026-12-17' }), hoy)).toBe(false)
+  })
+
+  it('una que todavía no empezó no está vencida', () => {
+    expect(completadaOVencida(mk({ vigente_desde: '2026-12-20', vigente_hasta: '2026-12-30' }), hoy)).toBe(false)
+  })
+
+  it('en otro mes mide contra el inicio de ese ciclo, no contra hoy', () => {
+    const octubre = { desde: '2026-10-01', hasta: '2026-10-31' }
+    expect(completadaOVencida(mk({ ciclo: octubre, vigente_hasta: '2026-11-10' }), hoy)).toBe(false)
+    expect(completadaOVencida(mk({ ciclo: octubre, vigente_hasta: '2026-09-30' }), hoy)).toBe(true)
+    const enero = { desde: '2027-01-01', hasta: '2027-01-31' }
+    expect(completadaOVencida(mk({ ciclo: enero, vigente_hasta: '2026-12-31' }), hoy)).toBe(true)
+  })
+
+  it('con reinicio el 20, el 17 cae en el ciclo del mes anterior', () => {
+    const ciclo = { desde: '2026-11-20', hasta: '2026-12-19' }
+    expect(completadaOVencida(mk({ ciclo, vigente_hasta: '2026-12-10' }), hoy)).toBe(true)
   })
 })
 
