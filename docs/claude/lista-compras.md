@@ -154,8 +154,10 @@ la carrera P2002; devuelve si la creó para responder 201 vs 200).
 
 ## API
 
-Ver `docs/claude/api-surface.md`. `GET /api/lista-compras` resuelve las referencias con **una
-sola query** de histórico para todos los artículos de la lista.
+Ver `docs/claude/api-surface.md`. `GET /api/lista-compras` hace **dos consultas en paralelo**: las
+líneas del mes y el histórico de sus artículos (`historialConsumo`), del que salen tanto la referencia de
+precio como el consumo. El histórico filtra por relación (`articulo.items.some` del mes) en vez de por ids
+para no tener que esperar a la primera.
 
 ## Página
 
@@ -476,6 +478,20 @@ el mismo destino por fila (compra si el artículo ya está en la lista del mes, 
   un artículo propio se crea como nuevo (unidad "un" por default, editable).
 - Mismo `importarDeImagen` de la página (una sola recarga al final y toast con altas/compras). No hay endpoint
   nuevo ni migración.
+
+## Rendimiento (listas de ~150 líneas)
+
+Cada fila tiene varios campos, botones y tooltips: montarlas o re-renderizarlas todas traba la página.
+Lo que lo evita, y hay que conservar al tocar la pantalla:
+
+- **Montaje diferido** (`FilaLista`): la fila completa se monta recién cuando está por entrar en pantalla
+  (`IntersectionObserver`, 600px de margen) y queda montada; antes ocupa su lugar con sólo el nombre.
+- **Filas memoizadas**: las props tienen que ser estables. Los callbacks de la página van con
+  `useCallback`; una función inline en `<FilaLista>` anula el memo sin dar ningún error.
+- **Buscador aislado** (`BuscadorLista`): el texto vive en el componente y el filtrado se avisa a la
+  página en una transición, así tipear no espera a las filas.
+- **Buscar o filtrar oculta** (`oculta`, `display: none`) las filas del rubro que no coinciden en vez de
+  desmontarlas; un rubro sin ninguna coincidencia sí se quita entero.
 
 ## Mobile
 
