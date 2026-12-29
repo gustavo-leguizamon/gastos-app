@@ -339,7 +339,7 @@ El "qué" de un gasto/sub-item (Netflix, Luz, Expensas) es una **entidad** `Conc
 
 ## Vencimientos del día alert
 
-`VencimientosHoyAlert` (`src/components/gastos/VencimientosHoyAlert.tsx`) — montado al inicio de `gastos/page.tsx`. En `useEffect` (una sola vez por mount) hace `GET /api/gastos?mes=<hoy>&anio=<hoy>` y arma la lista de vencimientos del día con **la misma lógica que `pagar_hoy` en `/api/resumen`**:
+`VencimientosHoyAlert` (`src/components/gastos/VencimientosHoyAlert.tsx`) — montado al inicio de `gastos/page.tsx`. En `useEffect` (una sola vez por mount) pide `GET /api/gastos/vencimientos?today=<hoy local>`, una consulta liviana (sólo confirmados del mes y del anterior, con los campos que usa `vencimientosPendientes`) en vez de los dos meses completos. La lista sale con **la misma lógica que `pagar_hoy` en `/api/resumen`**:
 
 - **Sólo vencen los gastos confirmados**: se saltea todo gasto con `!confirmado`, tenga o no sub-items (un resumen de tarjeta copiado del mes anterior, sin confirmar, es una estimación y no entra). Mismo criterio en `computeResumen` (`pagar_hoy` y `total_vencido`) y en el push diario; el gasto sin confirmar sí sigue sumando a los totales del mes.
 - Reparte con `vencePorGasto(g.es_tarjeta, items.length)`:
@@ -347,6 +347,23 @@ El "qué" de un gasto/sub-item (Netflix, Luz, Expensas) es una **entidad** `Conc
   - **Vence por sub-items**: se recorren sus `items` y entran como sub-item los que tengan `incluye_en_vencimiento = true && fecha === today` (sin importar el `fecha_vencimiento` del gasto padre).
 
 Si hay matches abre `Dialog` con la lista (sub-items con `SubdirectoryArrowRightIcon` y caption del padre) y total. Se monta cada navegación a `/gastos`, sin localStorage ni dismissal persistente.
+
+## Rendimiento de `/gastos`
+
+Con ~130 gastos, lo caro es la grilla de escritorio (`autoHeight`, sin virtualizar) y los viajes a la base.
+Lo que hay que conservar al tocar la pantalla:
+
+- **Buscador aislado** (`BuscadorGastos`): el texto vive ahí y el filtrado va en una transición, así tipear
+  no espera a la grilla.
+- **Bloques memoizados**: `GastosTable`, `FiltrosGastos`, `ResumenCards` y `ProximosCierres` van con `memo`.
+  La página les pasa sólo props estables; una función inline anula el memo sin dar error.
+- **Celdas memoizadas** (`Celda` en `GastosTable`): el DataGrid re-renderiza todas sus celdas ante cualquier
+  cambio, así que el contenido se saltea si no cambió el objeto de la fila. `filaDeGasto` devuelve el mismo
+  objeto mientras no cambien el gasto, su despliegue ni su selección. Por eso **un `renderCell` no puede leer
+  estado de React directamente**: lo que necesite va en la fila (`_expandido`, `_seleccionado`) o en las
+  dependencias de `columns`; si no, muestra datos viejos.
+- **Server**: `/api/resumen` trae todos los meses previos en una sola consulta y sólo crea `Settings` si falta;
+  `/api/gastos` no trae `bancoIcono` (imagen embebida que la response no usa).
 
 ## Copy dialogs
 

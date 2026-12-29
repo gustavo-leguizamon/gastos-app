@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
-import { antesDe, historialConsumo, INCLUDE_ITEM, resolveArticulo } from '@/lib/lista-compras-db'
+import { historialConsumo, INCLUDE_ITEM, resolveArticulo } from '@/lib/lista-compras-db'
 import { consumoDeArticulo, parseItemBody, referenciaDe, toItemResponse, totalesLista } from '@/lib/lista-compras-compute'
 
 /**
@@ -15,29 +15,21 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: 'Período inválido' }, { status: 400 })
   }
 
-  const filas = await prisma.listaCompraItem.findMany({
-    where: { mes, anio },
-    include: INCLUDE_ITEM,
-    orderBy: { articulo: { nombre: 'asc' } },
+  // En paralelo: el histórico filtra por relación ("artículos que están en este mes"), así no espera
+  // a los ids de la lista. De esas mismas filas salen la referencia de precio y el consumo.
+  const [filas, historial] = await Promise.all([
+    prisma.listaCompraItem.findMany({
+      where: { mes, anio },
+      include: INCLUDE_ITEM,
+      orderBy: { articulo: { nombre: 'asc' } },
+    }),
+    historialConsumo(prisma, { articulo: { items: { some: { mes, anio } } } }, mes, anio),
+  ])
+
+  const items = filas.map((f) => {
+    const lineas = historial.get(f.articuloId) ?? []
+    return toItemResponse(f, referenciaDe(lineas, { mes, anio }), consumoDeArticulo(lineas, { mes, anio }))
   })
-
-  // Una sola query para todo el histórico de los artículos de la lista.
-  const historico = filas.length
-    ? await prisma.listaCompraItem.findMany({
-        where: { articuloId: { in: filas.map((f) => f.articuloId) }, precioUnitario: { not: null }, ...antesDe(mes, anio) },
-        select: { articuloId: true, cantidad: true, precioUnitario: true, mes: true, anio: true },
-      })
-    : []
-
-  const consumo = await historialConsumo(prisma, filas.map((f) => f.articuloId), mes, anio)
-
-  const items = filas.map((f) =>
-    toItemResponse(
-      f,
-      referenciaDe(historico.filter((h) => h.articuloId === f.articuloId), { mes, anio }),
-      consumoDeArticulo(consumo.get(f.articuloId) ?? [], { mes, anio }),
-    ),
-  )
   return NextResponse.json({ mes, anio, items, totales: totalesLista(items) })
 }
 

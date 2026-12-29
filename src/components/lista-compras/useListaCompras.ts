@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import toast from 'react-hot-toast'
 import type { ArticuloCatalogo, ListaCompraItem, ListaCompraTotales } from '@/lib/types'
 import type { SubunidadDe } from '@/lib/lista-compras-compute'
@@ -109,6 +109,10 @@ export function useListaCompras(mes: number, anio: number) {
     },
     [],
   )
+
+  // Estables entre renders: las reciben las filas memoizadas.
+  const crearUnidad = useMemo(() => crearOpcion('unidades'), [crearOpcion])
+  const crearRubro = useMemo(() => crearOpcion('rubros'), [crearOpcion])
 
   const renombrarOpcion = useCallback(async (tipo: 'unidades' | 'rubros', id: number, nombre: string) => {
     try {
@@ -308,8 +312,8 @@ export function useListaCompras(mes: number, anio: number) {
   return {
     unidades,
     rubros,
-    crearUnidad: crearOpcion('unidades'),
-    crearRubro: crearOpcion('rubros'),
+    crearUnidad,
+    crearRubro,
     recargarOpciones: loadOpciones,
     renombrarOpcion,
     borrarOpcion,

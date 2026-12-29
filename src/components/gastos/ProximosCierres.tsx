@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { memo, useEffect, useState } from 'react'
 import { alpha, type Theme } from '@mui/material/styles'
 import Box from '@mui/material/Box'
 import Card from '@mui/material/Card'
@@ -51,7 +51,7 @@ function leyenda(t: TarjetaCiclo): string {
   return t.progreso === null ? falta : `${falta} · ${Math.round(t.progreso * 100)}%`
 }
 
-export default function ProximosCierres({ filtros, refreshKey }: Props) {
+function ProximosCierres({ filtros, refreshKey }: Props) {
   const [tarjetas, setTarjetas] = useState<TarjetaCiclo[]>([])
 
   useEffect(() => {
@@ -187,3 +187,6 @@ export default function ProximosCierres({ filtros, refreshKey }: Props) {
     </Box>
   )
 }
+
+// Memoizado: buscar o abrir un diálogo re-renderiza la página, no este bloque.
+export default memo(ProximosCierres)

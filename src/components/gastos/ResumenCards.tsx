@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { memo, useEffect, useState } from 'react'
 import { useGastosStore } from '@/store/gastosStore'
 import Grid from '@mui/material/Grid'
 import Card from '@mui/material/Card'
@@ -124,7 +124,7 @@ interface Props {
   refreshKey: number
 }
 
-export default function ResumenCards({ filtros, refreshKey }: Props) {
+function ResumenCards({ filtros, refreshKey }: Props) {
   const resumenRefreshKey = useGastosStore(s => s.resumenRefreshKey)
   const triggerResumenRefresh = useGastosStore(s => s.triggerResumenRefresh)
   const [resumen, setResumen] = useState<Resumen>(RESUMEN_VACIO)
@@ -273,3 +273,6 @@ export default function ResumenCards({ filtros, refreshKey }: Props) {
     </>
   )
 }
+
+// Memoizado: buscar o abrir un diálogo re-renderiza la página, no este bloque.
+export default memo(ResumenCards)

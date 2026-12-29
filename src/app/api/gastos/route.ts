@@ -9,7 +9,8 @@ import { promocionFechaDeBody } from '@/lib/promociones-compute'
 const INCLUDE = {
   casa: true,
   moneda: true,
-  tarjeta: { include: { cierres: true } },
+  // Sin `bancoIcono`: es una imagen embebida que la response no usa (la grilla la saca de /api/tarjetas).
+  tarjeta: { select: { nombre: true, banco: true, bancoLogo: true, marca: true, cierres: true } },
   concepto: true,
   categoria: true,
   etiquetas: true,

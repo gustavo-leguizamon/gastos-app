@@ -11,10 +11,8 @@ import Chip from '@mui/material/Chip'
 import Typography from '@mui/material/Typography'
 import WarningAmberIcon from '@mui/icons-material/WarningAmber'
 import SubdirectoryArrowRightIcon from '@mui/icons-material/SubdirectoryArrowRight'
-import { vencimientosPendientes, sumVencimientos } from '@/lib/vencimientos'
+import { sumVencimientos } from '@/lib/vencimientos'
 import type { VencimientoHoy } from '@/lib/vencimientos'
-import { shiftMonth } from '@/lib/fechas'
-import type { Gasto } from '@/lib/types'
 
 function fmtARS(n: number) {
   return new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS', maximumFractionDigits: 2 }).format(n)
@@ -35,19 +33,11 @@ export default function VencimientosHoyAlert({ onDone }: Props = {}) {
   useEffect(() => {
     const d = new Date()
     const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-    const mes = d.getMonth() + 1
-    const anio = d.getFullYear()
-    const prev = shiftMonth(mes, anio, -1)
 
-    // Se pide también el mes anterior: un atraso de fin de mes no tiene que desaparecer
-    // el día 1 sólo porque cambió el período que mira el dashboard. Mismo criterio que
-    // el push diario (`/api/cron/vencimientos`).
-    Promise.all([
-      fetch(`/api/gastos?mes=${mes}&anio=${anio}`).then(r => r.json()),
-      fetch(`/api/gastos?mes=${prev.mes}&anio=${prev.anio}`).then(r => r.json()),
-    ])
-      .then(([actual, anterior]: [Gasto[], Gasto[]]) => {
-        const out = vencimientosPendientes([...(anterior ?? []), ...(actual ?? [])], today)
+    // La route mira también el mes anterior, igual que el push diario (`/api/cron/vencimientos`).
+    fetch(`/api/gastos/vencimientos?today=${today}`, { cache: 'no-store' })
+      .then(r => { if (!r.ok) throw new Error(); return r.json() })
+      .then((out: VencimientoHoy[]) => {
         if (out.length > 0) {
           setPendientes(out)
           setOpen(true)

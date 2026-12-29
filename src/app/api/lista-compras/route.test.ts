@@ -34,19 +34,24 @@ describe('GET /api/lista-compras', () => {
     expect(mp.listaCompraItem.findMany).not.toHaveBeenCalled()
   })
 
-  it('trae el mes y el histórico con precio ANTERIOR al mes, en una sola query', async () => {
+  it('la referencia es el último precio ANTERIOR al mes, y el histórico va en una sola query', async () => {
     mp.listaCompraItem.findMany
       .mockResolvedValueOnce([fila])
-      .mockResolvedValueOnce([{ articuloId: 7, cantidad: 1, precioUnitario: 900, mes: 10, anio: 2026 }])
-      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([
+        { articuloId: 7, cantidad: 1, cantidadComprada: 1, precioUnitario: 900, mes: 10, anio: 2026, compras: [] },
+        // El precio del propio mes no es referencia, y otro artículo no se mezcla.
+        { articuloId: 7, cantidad: 2, cantidadComprada: 0, precioUnitario: 1500, mes: 11, anio: 2026, compras: [] },
+        { articuloId: 8, cantidad: 1, cantidadComprada: 1, precioUnitario: 50, mes: 10, anio: 2026, compras: [] },
+      ])
     const res = await GET(get('?mes=11&anio=2026'))
+    expect(mp.listaCompraItem.findMany).toHaveBeenCalledTimes(2)
     const [lista, historico] = mp.listaCompraItem.findMany.mock.calls
     expect(lista[0].where).toEqual({ mes: 11, anio: 2026 })
     expect(historico[0].where).toEqual({
-      articuloId: { in: [7] },
-      precioUnitario: { not: null },
-      OR: [{ anio: { lt: 2026 } }, { anio: 2026, mes: { lt: 11 } }],
+      articulo: { items: { some: { mes: 11, anio: 2026 } } },
+      OR: [{ anio: { lt: 2026 } }, { anio: 2026, mes: { lt: 11 } }, { anio: 2026, mes: 11 }],
     })
+    expect(historico[0].select).toMatchObject({ precioUnitario: true })
     const body = await res.json()
     expect(body.items[0].referencia).toEqual({ precio_unitario: 900, cantidad: 1, mes: 10, anio: 2026 })
     // 2 × 900 de referencia, nada gastado todavía.
@@ -56,15 +61,14 @@ describe('GET /api/lista-compras', () => {
   it('sugerencia: una query del histórico hasta el mes inclusive, con los sobrantes de cada línea', async () => {
     mp.listaCompraItem.findMany
       .mockResolvedValueOnce([{ ...fila, cantidadComprada: 1, compras: [{ id: 3, cantidad: 1, precioUnitario: null, fecha: '2026-11-01', remanente: true }] }])
-      .mockResolvedValueOnce([])
       .mockResolvedValueOnce([
         { articuloId: 7, mes: 10, anio: 2026, cantidad: 2, cantidadComprada: 4, compras: [] },
         { articuloId: 7, mes: 11, anio: 2026, cantidad: 2, cantidadComprada: 1, compras: [{ cantidad: 1, remanente: true }] },
       ])
     const res = await GET(get('?mes=11&anio=2026'))
-    const consumo = mp.listaCompraItem.findMany.mock.calls[2][0]
+    const consumo = mp.listaCompraItem.findMany.mock.calls[1][0]
     expect(consumo.where).toEqual({
-      articuloId: { in: [7] },
+      articulo: { items: { some: { mes: 11, anio: 2026 } } },
       OR: [{ anio: { lt: 2026 } }, { anio: 2026, mes: { lt: 11 } }, { anio: 2026, mes: 11 }],
     })
     expect(consumo.select.compras).toEqual({ select: { cantidad: true, remanente: true } })
@@ -81,7 +85,6 @@ describe('GET /api/lista-compras', () => {
   it('"Llevo" a mano sin compras cuenta como el sobrante y cierra el consumo del mes pasado', async () => {
     mp.listaCompraItem.findMany
       .mockResolvedValueOnce([{ ...fila, mes: 12, cantidadComprada: 2, compras: [] }])
-      .mockResolvedValueOnce([])
       .mockResolvedValueOnce([
         { articuloId: 7, mes: 11, anio: 2026, cantidad: 4, cantidadComprada: 5, compras: [{ cantidad: 5, remanente: false }] },
         { articuloId: 7, mes: 12, anio: 2026, cantidad: 2, cantidadComprada: 2, compras: [] },
@@ -92,10 +95,11 @@ describe('GET /api/lista-compras', () => {
     expect(body.totales.gastado).toBe(0)
   })
 
-  it('lista vacía: no consulta el histórico', async () => {
-    mp.listaCompraItem.findMany.mockResolvedValueOnce([])
-    await GET(get('?mes=11&anio=2026'))
-    expect(mp.listaCompraItem.findMany).toHaveBeenCalledTimes(1)
+  it('lista vacía: sin items y totales en 0', async () => {
+    mp.listaCompraItem.findMany.mockResolvedValue([])
+    const body = await (await GET(get('?mes=11&anio=2026'))).json()
+    expect(body.items).toEqual([])
+    expect(body.totales).toMatchObject({ items: 0, estimado: 0 })
   })
 })
 
