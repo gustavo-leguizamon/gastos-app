@@ -446,6 +446,11 @@ function ComprasDetalle({
             {c.remanente
               ? ' · sobrante del mes anterior'
               : c.precio_unitario != null ? ` × ${fmtARS(aPrecioBase(c.precio_unitario, base))}${base ? `/${base}` : ''}` : ' · sin precio'}
+            {c.gasto && (
+              <Typography component="span" variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+                Gasto: {c.gasto.descripcion}
+              </Typography>
+            )}
           </Typography>
           <IconButton size="small" onClick={() => onEditar(c)} aria-label="Editar compra"><EditIcon fontSize="small" /></IconButton>
           <IconButton size="small" onClick={() => onBorrar(c)} aria-label="Borrar compra"><DeleteIcon fontSize="small" /></IconButton>

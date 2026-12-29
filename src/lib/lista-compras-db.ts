@@ -44,10 +44,19 @@ export async function resolveArticulo(
   }
 }
 
-/** Lo que `toItemResponse` necesita de una línea: su artículo (con unidad y rubro) y sus compras por fecha. */
+/** Lo que `toItemResponse` necesita de una línea: su artículo (con unidad y rubro) y sus compras por fecha (con su gasto). */
 export const INCLUDE_ITEM = {
   articulo: { include: { unidad: true, rubro: true } },
-  compras: { orderBy: [{ fecha: 'asc' as const }, { id: 'asc' as const }] },
+  compras: {
+    orderBy: [{ fecha: 'asc' as const }, { id: 'asc' as const }],
+    include: { gasto: { select: { id: true, concepto: { select: { nombre: true } } } } },
+  },
+}
+
+/** ¿Se puede guardar este `gastoId`? Sin gasto siempre; con uno, sólo si existe. */
+export async function gastoAsociable(db: any, gastoId: number | null | undefined): Promise<boolean> {
+  if (gastoId == null) return true
+  return (await db.gasto.findUnique({ where: { id: gastoId }, select: { id: true } })) != null
 }
 
 /**

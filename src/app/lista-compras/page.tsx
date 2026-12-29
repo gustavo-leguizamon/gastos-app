@@ -200,20 +200,20 @@ export default function ListaComprasPage() {
    * Alta en tanda de lo detectado en una imagen o cargado a mano; con precio (o `comprar`, en la carga
    * manual) también la registra como comprada.
    */
-  const importarDeImagen = async (nuevos: ImportItem[], fecha: string) => {
+  const importarDeImagen = async (nuevos: ImportItem[], fecha: string, gastoId: number | null) => {
     let agregados = 0
     let compras = 0
     for (const n of nuevos) {
       if (n.tipo === 'compra') {
         // El artículo ya está en el mes: se suma una compra con el precio y la fecha del ticket.
-        if (await guardarCompra(n.item_id, { cantidad: n.cantidad, precio_unitario: n.precio_unitario, fecha, remanente: n.remanente }, undefined, false)) compras++
+        if (await guardarCompra(n.item_id, { cantidad: n.cantidad, precio_unitario: n.precio_unitario, fecha, remanente: n.remanente, gasto_id: gastoId }, undefined, false)) compras++
         continue
       }
       // Un sobrante se da de alta pidiendo lo de siempre (`necesito`), no lo que sobró.
       const creada = await agregar({ nombre: n.nombre, unidad_id: n.unidad_id, rubro_id: n.rubro_id, cantidad: n.necesito ?? n.cantidad }, false)
       if (!creada) continue
       agregados++
-      if ((n.comprar || n.remanente || n.precio_unitario != null) && await guardarCompra(creada.id, { cantidad: n.cantidad, precio_unitario: n.precio_unitario, fecha, remanente: n.remanente }, undefined, false)) compras++
+      if ((n.comprar || n.remanente || n.precio_unitario != null) && await guardarCompra(creada.id, { cantidad: n.cantidad, precio_unitario: n.precio_unitario, fecha, remanente: n.remanente, gasto_id: gastoId }, undefined, false)) compras++
     }
     await recargarTodo()
     if (agregados + compras > 0) {

@@ -272,6 +272,26 @@ el **promedio ponderado por cantidad**.
   "N compras ▾" despliega el detalle (fecha, cantidad × precio, editar/borrar) y el promedio
   ponderado. Borrar una compra pide confirmación.
 
+## Asociar compras a un gasto
+
+Cada compra puede quedar asociada (opcional) al **gasto con el que se pagó**: `ListaCompraCompra.gastoId`
+(nullable, `onDelete: SetNull`: borrar el gasto no borra la compra). Migración
+`20261229120000_lista_compras_compra_gasto/` (columna, índice y FK; sin backfill). Un gasto puede tener muchas
+compras (un ticket = un gasto). Es **sólo un vínculo**: no cambia totales ni en la lista ni en los gastos.
+
+- **Dónde se elige** (`GastoCompraSelect`): en `CompraDialog` (alta y edición) y, uno solo para toda la tanda,
+  en `ImagenDialog` (imagen y "Varias compras"). Los **sobrantes** no llevan gasto (`parseCompraBody` lo
+  fuerza a `null`). El detalle "N compras ▾" muestra "Gasto: …".
+- **Qué gastos se ofrecen** (`GET /api/lista-compras/gastos`, lógica en `src/lib/compras-gasto.ts`): los del mes de
+  la compra, más los de otro mes con vencimiento o `promocionFecha` a ±5 días. Sin resúmenes de tarjeta ni
+  devoluciones (monto ≤ 0). El ya asociado se incluye siempre, para no perderlo al editar.
+- **Orden por fecha**: el gasto **no tiene fecha de compra**, así que se usa la más cercana entre
+  `fechaVencimiento` y el día en que se cargó (`createdAt`, hora argentina); si tiene `promocionFecha`, manda ésa.
+- **Preselección** (sólo en altas): si **un único** gasto ya tiene compras de esa misma fecha, viene elegido, para
+  no repetirlo artículo por artículo. Lo elegido o quitado a mano no se pisa.
+- Con compras ya asociadas, el campo muestra "Compras ya asociadas: $X de $Y" para controlar contra el ticket.
+- En el `PUT` de una compra, `gasto_id` ausente no toca la asociación y `null` la quita.
+
 ## Sobrantes del mes anterior y cantidad sugerida
 
 Al empezar un mes se carga **lo que ya se tiene** (lo que sobró del anterior). Con eso se sabe cuánto se

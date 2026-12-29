@@ -16,6 +16,7 @@ import { aCantidadBase, desdeCantidadBase, entradaDePrecio, precargaCompra, prec
 import type { ListaCompraCompra, ListaCompraItem } from '@/lib/types'
 import CampoCantidad from './CampoCantidad'
 import CampoPrecio from './CampoPrecio'
+import GastoCompraSelect from './GastoCompraSelect'
 import { fmtARS, fmtCantidad, hoyLocal, parseNum, precioCampo } from './formato'
 import type { CompraInput } from './useListaCompras'
 
@@ -51,6 +52,7 @@ export default function CompraDialog({ open, item, compra, onClose, onGuardar }:
   const [fecha, setFecha] = useState(hoyLocal())
   // Lo que sobró del mes anterior: cubre lo pedido como una compra, pero sin precio (ya se pagó).
   const [remanente, setRemanente] = useState(false)
+  const [gastoId, setGastoId] = useState<number | null>(null)
   const [guardando, setGuardando] = useState(false)
   const base = item?.subunidad_de ?? null
 
@@ -69,6 +71,7 @@ export default function CompraDialog({ open, item, compra, onClose, onGuardar }:
     setPrecio(entrada == null ? '' : precioCampo(entrada))
     setFecha(compra ? compra.fecha : hoyLocal())
     setRemanente(compra?.remanente ?? false)
+    setGastoId(compra?.gasto?.id ?? null)
     // Sólo al abrir o cambiar de línea/compra: si la lista se recarga con el diálogo abierto, no pisa lo tipeado.
   }, [open, item?.id, compra?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -113,7 +116,7 @@ export default function CompraDialog({ open, item, compra, onClose, onGuardar }:
       item.id,
       remanente
         ? { cantidad: c, precio_unitario: null, fecha, remanente: true }
-        : { cantidad: c, precio_unitario: p == null ? null : precioUnitarioDeEntrada(modo, p, c, base), fecha },
+        : { cantidad: c, precio_unitario: p == null ? null : precioUnitarioDeEntrada(modo, p, c, base), fecha, gasto_id: gastoId },
       compra?.id,
     )
     setGuardando(false)
@@ -181,6 +184,8 @@ export default function CompraDialog({ open, item, compra, onClose, onGuardar }:
             </>
           )}
           <AppDateField label="Fecha" value={fecha} onChange={(e) => setFecha(e.target.value)} />
+          {/* Un sobrante ya se pagó el mes pasado: no tiene gasto. */}
+          {!remanente && <GastoCompraSelect fecha={fecha} value={gastoId} onChange={setGastoId} sugerir={!compra} size="medium" />}
           {importe != null && (
             <Typography variant="body2" color="text.secondary">Importe de esta compra: <b>{fmtARS(importe)}</b></Typography>
           )}

@@ -29,6 +29,7 @@ import { fmtARS, hoyLocal, parseNum, precioCampo } from '@/components/lista-comp
 import type { OpcionCatalogo } from '@/components/lista-compras/useListaCompras'
 import CampoCantidad from '@/components/lista-compras/CampoCantidad'
 import CampoPrecio from '@/components/lista-compras/CampoPrecio'
+import GastoCompraSelect from '@/components/lista-compras/GastoCompraSelect'
 import { aCantidadBase, desdeCantidadBase, entradaDePrecio, esUnidadMultiplo, normalizarBusqueda, precargaCompra, precioUnitarioDeEntrada, type ModoPrecio, type SubunidadDe } from '@/lib/lista-compras-compute'
 import { mejorCoincidencia } from '@/lib/lista-compras-match'
 import { fechaDeTicket, parseLineasOcr } from '@/lib/lista-compras-ocr'
@@ -105,7 +106,8 @@ interface Props {
   /** Líneas de la lista del mes: si el artículo ya está, se registra una compra en vez de un alta. */
   items: ListaCompraItem[]
   onClose: () => void
-  onImportar: (items: ImportItem[], fecha: string) => Promise<void>
+  /** `gastoId`: gasto con el que se pagaron todas las compras de la tanda (`null` = sin asociar). */
+  onImportar: (items: ImportItem[], fecha: string, gastoId: number | null) => Promise<void>
 }
 
 /**
@@ -124,6 +126,8 @@ export default function ImagenDialog({ open, origen = 'imagen', unidades, rubros
   const [guardando, setGuardando] = useState(false)
   const [textoVacio, setTextoVacio] = useState(false)
   const [fecha, setFecha] = useState(hoyLocal())
+  /** Gasto con el que se pagó toda la tanda (un ticket = un gasto). */
+  const [gastoId, setGastoId] = useState<number | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const cancelado = useRef(false)
   const manual = origen === 'manual'
@@ -146,6 +150,7 @@ export default function ImagenDialog({ open, origen = 'imagen', unidades, rubros
   // Al cerrar se vuelve a empezar: la próxima foto no hereda la revisión anterior. La carga manual
   // abre directo en la revisión, con una fila vacía y la fecha de hoy.
   useEffect(() => {
+    setGastoId(null)
     if (open) {
       if (manual) {
         const fila = filaVacia()
@@ -257,6 +262,7 @@ export default function ImagenDialog({ open, origen = 'imagen', unidades, rubros
 
   const leer = async (file: File) => {
     cancelado.current = false
+    setGastoId(null)
     setFase('leyendo'); setProgreso(0); setTextoVacio(false); setFecha(hoyLocal())
     try {
       const imagen = await prepararImagen(file)
@@ -371,7 +377,7 @@ export default function ImagenDialog({ open, origen = 'imagen', unidades, rubros
           precio_unitario: precio, comprar: manual,
         }
       })
-      await onImportar(out, fecha)
+      await onImportar(out, fecha, sobrantes ? null : gastoId)
       onClose()
     } finally {
       setGuardando(false)
@@ -475,6 +481,9 @@ export default function ImagenDialog({ open, origen = 'imagen', unidades, rubros
                 InputLabelProps={{ shrink: true }}
                 sx={{ mb: 2, width: { xs: '100%', md: 220 } }}
               />
+            )}
+            {(filas.length > 0 || manual) && !sobrantes && (
+              <GastoCompraSelect fecha={fecha} value={gastoId} onChange={setGastoId} sugerir sx={{ mb: 2, maxWidth: { md: 460 } }} />
             )}
 
             <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
