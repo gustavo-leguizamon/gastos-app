@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { memo, useEffect, useState } from 'react'
 import Box from '@mui/material/Box'
 import Card from '@mui/material/Card'
 import Badge from '@mui/material/Badge'
@@ -12,18 +12,17 @@ import AppMultiSelect from '@/components/shared/AppMultiSelect'
 import Typography from '@mui/material/Typography'
 import ToggleButtonGroup from '@mui/material/ToggleButtonGroup'
 import ToggleButton from '@mui/material/ToggleButton'
-import TextField from '@/components/shared/AppTextField'
 import AppDateField from '@/components/shared/AppDateField'
 import InputAdornment from '@mui/material/InputAdornment'
 import Popover from '@mui/material/Popover'
 import ButtonBase from '@mui/material/ButtonBase'
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft'
 import ChevronRightIcon from '@mui/icons-material/ChevronRight'
-import SearchIcon from '@mui/icons-material/Search'
 import ClearIcon from '@mui/icons-material/Clear'
 import TuneIcon from '@mui/icons-material/Tune'
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
 import ExpandLessIcon from '@mui/icons-material/ExpandLess'
+import BuscadorGastos from './BuscadorGastos'
 import { TarjetaOpcion, tarjetaLabel, ordenarTarjetas } from '@/components/shared/TarjetaIconos'
 import { tarjetasVisiblesEn } from '@/lib/tarjetas-baja'
 import type { Casa, Categoria, Etiqueta, Tarjeta, FiltrosGastos } from '@/lib/types'
@@ -51,7 +50,7 @@ interface Props {
   setTarjetaIds: (v: number[]) => void
 }
 
-export default function FiltrosGastos({ filtros, setFiltros, estadoPago, setEstadoPago, busqueda, setBusqueda, fecha, setFecha, categoriaIds, setCategoriaIds, etiquetaIds, setEtiquetaIds, tarjetaIds, setTarjetaIds }: Props) {
+function FiltrosGastos({ filtros, setFiltros, estadoPago, setEstadoPago, busqueda, setBusqueda, fecha, setFecha, categoriaIds, setCategoriaIds, etiquetaIds, setEtiquetaIds, tarjetaIds, setTarjetaIds }: Props) {
   const [casas, setCasas] = useState<Casa[]>([])
   const [categorias, setCategorias] = useState<Categoria[]>([])
   const [etiquetas, setEtiquetas] = useState<Etiqueta[]>([])
@@ -194,20 +193,7 @@ export default function FiltrosGastos({ filtros, setFiltros, estadoPago, setEsta
         </Popover>
 
         {/* Búsqueda — crece para ocupar el espacio disponible */}
-        <TextField
-          size="small"
-          placeholder="Buscar..."
-          value={busqueda}
-          onChange={e => setBusqueda(e.target.value)}
-          sx={{ flexGrow: 1, minWidth: { xs: '100%', sm: 180 } }}
-          InputProps={{
-            startAdornment: (
-              <InputAdornment position="start">
-                <SearchIcon sx={{ fontSize: 16 }} />
-              </InputAdornment>
-            ),
-          }}
-        />
+        <BuscadorGastos inicial={busqueda} onBuscar={setBusqueda} />
 
         {/* Estado de pago — filtro primario, siempre visible */}
         <ToggleButtonGroup
@@ -349,3 +335,6 @@ export default function FiltrosGastos({ filtros, setFiltros, estadoPago, setEsta
     </Card>
   )
 }
+
+// Memoizado: buscar o abrir un diálogo re-renderiza la página, no este bloque.
+export default memo(FiltrosGastos)

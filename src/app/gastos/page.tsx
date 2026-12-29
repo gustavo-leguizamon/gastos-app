@@ -22,7 +22,6 @@ import CopiarMesDialog from '@/components/gastos/CopiarMesDialog'
 import CuotasProyeccionDialog from '@/components/gastos/CuotasProyeccionDialog'
 import VencimientosHoyAlert from '@/components/gastos/VencimientosHoyAlert'
 import PromocionesHoyAlert from '@/components/gastos/PromocionesHoyAlert'
-import type { Gasto } from '@/lib/types'
 
 export default function GastosPage() {
   const { filtros, setFiltros, dialogOpen, gastoEditando, openDialog, closeDialog, refreshKey, triggerRefresh } = useGastosStore()
@@ -99,7 +98,7 @@ export default function GastosPage() {
         categoriaIds={categoriaIds}
         etiquetaIds={etiquetaIds}
         tarjetaIds={tarjetaIds}
-        onEdit={(gasto: Gasto) => openDialog(gasto)}
+        onEdit={openDialog}
         onDeleted={triggerRefresh}
       />
 

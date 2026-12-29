@@ -17,11 +17,9 @@ export async function GET(req: NextRequest) {
   if (anio) where.anio = Number(anio)
   if (casa_id) where.casaId = Number(casa_id)
 
-  const settings = await prisma.settings.upsert({
-    where: { id: 1 },
-    update: {},
-    create: { id: 1 },
-  })
+  // Leer y crear sólo si falta: un upsert escribiría la fila en cada carga del dashboard.
+  const settings = await prisma.settings.findUnique({ where: { id: 1 } })
+    ?? await prisma.settings.upsert({ where: { id: 1 }, update: {}, create: { id: 1 } })
   const mesesAtras = settings.estimMesesAtras
 
   const baseWhere: any = {}
@@ -38,7 +36,7 @@ export async function GET(req: NextRequest) {
     prevMonths.push({ mes: pm, anio: pa })
   }
 
-  const [ingresos, gastos, ...prevGastos] = await Promise.all([
+  const [ingresos, gastos, previos] = await Promise.all([
     prisma.ingreso.findMany({ where: buildIngresosWhere(mes, anio, casa_id), select: { montoMoneda: true, tipoCambio: true } }),
     // El concepto (del gasto y de cada sub-item) sólo hace falta para rotular el detalle del estimado.
     prisma.gasto.findMany({
@@ -49,8 +47,13 @@ export async function GET(req: NextRequest) {
         items: { include: { concepto: { select: { nombre: true } } } },
       },
     }),
-    ...prevMonths.map(p => prisma.gasto.findMany({ where: { ...baseWhere, mes: p.mes, anio: p.anio }, include: { items: true } })),
+    // Todos los meses previos en una sola consulta, en vez de una por mes.
+    prevMonths.length > 0
+      ? prisma.gasto.findMany({ where: { ...baseWhere, OR: prevMonths }, include: { items: true } })
+      : [],
   ])
+
+  const prevGastos = prevMonths.map(p => previos.filter(g => g.mes === p.mes && g.anio === p.anio))
 
   const resumen = computeResumen(gastos, prevGastos, settings, today, ingresos, prevMonths)
   return NextResponse.json(resumen)
