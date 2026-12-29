@@ -216,15 +216,17 @@ model Gasto {
   /// cuando se reinicia otro día que el 1. null = cuenta en el ciclo que empieza en su `mes`.
   promocionFecha String?
 
-  casa      Casa        @relation(fields: [casaId], references: [id])
-  moneda    Moneda      @relation(fields: [monedaId], references: [id])
-  tarjeta   Tarjeta?    @relation(fields: [tarjetaId], references: [id])
-  concepto  Concepto    @relation(fields: [conceptoId], references: [id])
-  categoria Categoria?  @relation(fields: [categoriaId], references: [id])
-  promocion Promocion?  @relation(fields: [promocionId], references: [id], onDelete: SetNull)
-  etiquetas Etiqueta[]  @relation("GastoEtiquetas")
-  pagos     Pago[]
-  items     GastoItem[]
+  casa         Casa                @relation(fields: [casaId], references: [id])
+  moneda       Moneda              @relation(fields: [monedaId], references: [id])
+  tarjeta      Tarjeta?            @relation(fields: [tarjetaId], references: [id])
+  concepto     Concepto            @relation(fields: [conceptoId], references: [id])
+  categoria    Categoria?          @relation(fields: [categoriaId], references: [id])
+  promocion    Promocion?          @relation(fields: [promocionId], references: [id], onDelete: SetNull)
+  etiquetas    Etiqueta[]          @relation("GastoEtiquetas")
+  pagos        Pago[]
+  items        GastoItem[]
+  /// Compras de la lista de compras que se pagaron con este gasto.
+  comprasLista ListaCompraCompra[]
 
   // Casi toda query de la app filtra por período (y muy seguido también por casa):
   // la grilla de gastos, el resumen, la evolución, los reportes y el cron de
@@ -653,9 +655,14 @@ model ListaCompraCompra {
   /// Cubre lo pedido como cualquier compra, pero no tiene precio ni suma a lo gastado, admite 0
   /// ("no sobró nada") y es lo que permite calcular cuánto se usó el mes anterior.
   remanente      Boolean  @default(false)
+  /// Gasto con el que se pagó esta compra (asociación explícita y opcional). Es sólo un vínculo:
+  /// no cambia ningún total. Al borrar el gasto la compra queda, sin asociar.
+  gastoId        Int?
   createdAt      DateTime @default(now())
 
-  item ListaCompraItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  item  ListaCompraItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  gasto Gasto?          @relation(fields: [gastoId], references: [id], onDelete: SetNull)
 
   @@index([itemId])
+  @@index([gastoId])
 }

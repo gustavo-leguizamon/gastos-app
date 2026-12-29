@@ -236,11 +236,19 @@ describe('parseCompraBody', () => {
     expect(parseCompraBody(ok)).toEqual({ cantidad: 2, precioUnitario: 1000, fecha: '2026-11-03', remanente: false })
   })
   it('sobrante del mes anterior: admite 0 ("no sobró nada") y descarta el precio (ya se pagó)', () => {
-    expect(parseCompraBody({ ...ok, remanente: true })).toEqual({ cantidad: 2, precioUnitario: null, fecha: '2026-11-03', remanente: true })
+    expect(parseCompraBody({ ...ok, remanente: true })).toEqual({ cantidad: 2, precioUnitario: null, fecha: '2026-11-03', remanente: true, gastoId: null })
     expect(parseCompraBody({ ...ok, cantidad: 0, remanente: true })).toMatchObject({ cantidad: 0, remanente: true })
     expect(parseCompraBody({ ...ok, cantidad: -1, remanente: true })).toBeNull()
     // Sólo el booleano true lo marca: "true" o 1 no cuelan una compra con cantidad 0.
     expect(parseCompraBody({ ...ok, cantidad: 0, remanente: 'true' })).toBeNull()
+  })
+  it('gasto_id: ausente no aparece (no se toca al editar), null desasocia, y un sobrante nunca lleva gasto', () => {
+    expect('gastoId' in parseCompraBody(ok)!).toBe(false)
+    expect(parseCompraBody({ ...ok, gasto_id: null })?.gastoId).toBeNull()
+    expect(parseCompraBody({ ...ok, gasto_id: 8 })?.gastoId).toBe(8)
+    expect(parseCompraBody({ ...ok, gasto_id: 8, remanente: true })?.gastoId).toBeNull()
+    expect(parseCompraBody({ ...ok, gasto_id: '8' })).toBeNull()
+    expect(parseCompraBody({ ...ok, gasto_id: 0 })).toBeNull()
   })
   it('el precio es opcional (null/ausente/vacío = sin anotar); 0 es un precio válido', () => {
     expect(parseCompraBody({ ...ok, precio_unitario: null })?.precioUnitario).toBeNull()
@@ -265,7 +273,8 @@ describe('parseCompraBody', () => {
 describe('toCompraResponse', () => {
   it('snake_case y sin precio = null', () => {
     expect(toCompraResponse({ id: 1, itemId: 9, cantidad: 3, precioUnitario: undefined, fecha: '2026-11-03', createdAt: new Date() }))
-      .toEqual({ id: 1, cantidad: 3, precio_unitario: null, fecha: '2026-11-03', remanente: false })
+      .toEqual({ id: 1, cantidad: 3, precio_unitario: null, fecha: '2026-11-03', remanente: false, gasto: null })
+    expect(toCompraResponse({ id: 1, cantidad: 1, fecha: '2026-11-03', gasto: { id: 8, concepto: { nombre: 'Super' } } }).gasto).toEqual({ id: 8, descripcion: 'Super' })
     expect(toCompraResponse({ id: 2, cantidad: 1, precioUnitario: null, fecha: '2026-11-01', remanente: true }).remanente).toBe(true)
   })
 })
@@ -607,7 +616,7 @@ describe('toItemResponse', () => {
 
   it('incluye las compras registradas, ya mapeadas', () => {
     const r = toItemResponse({ ...row, compras: [{ id: 4, itemId: 1, cantidad: 2, precioUnitario: 100, fecha: '2026-11-03', createdAt: new Date() }] }, null)
-    expect(r.compras).toEqual([{ id: 4, cantidad: 2, precio_unitario: 100, fecha: '2026-11-03', remanente: false }])
+    expect(r.compras).toEqual([{ id: 4, cantidad: 2, precio_unitario: 100, fecha: '2026-11-03', remanente: false, gasto: null }])
   })
 
   it('compra parcial: no está completo, calcula lo que falta y lo gastado hasta ahora', () => {

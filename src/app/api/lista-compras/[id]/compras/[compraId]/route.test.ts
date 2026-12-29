@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 vi.mock('@/lib/db', () => ({
   prisma: {
+    gasto: { findUnique: vi.fn() },
     listaCompraItem: { findUnique: vi.fn(), update: vi.fn(), findMany: vi.fn() },
     listaCompraCompra: { findFirst: vi.fn(), update: vi.fn(), delete: vi.fn(), findMany: vi.fn() },
   },
@@ -43,6 +44,21 @@ describe('PUT /api/lista-compras/[id]/compras/[compraId]', () => {
     expect((await PUT(req(body), ctx('1', '10'))).status).toBe(404)
     expect(mp.listaCompraCompra.findFirst).toHaveBeenCalledWith({ where: { id: 10, itemId: 1 } })
     expect(mp.listaCompraCompra.update).not.toHaveBeenCalled()
+  })
+
+  it('gasto_id: asocia, desasocia con null, no toca nada si no viene y 400 si no existe', async () => {
+    mp.gasto.findUnique.mockResolvedValue({ id: 8 })
+    await PUT(req({ ...body, gasto_id: 8 }), ctx('1', '10'))
+    await PUT(req({ ...body, gasto_id: null }), ctx('1', '10'))
+    await PUT(req(body), ctx('1', '10'))
+    const datas = mp.listaCompraCompra.update.mock.calls.map((c: any) => c[0].data)
+    expect(datas[0].gastoId).toBe(8)
+    expect(datas[1].gastoId).toBeNull()
+    expect('gastoId' in datas[2]).toBe(false)
+
+    mp.gasto.findUnique.mockResolvedValue(null)
+    expect((await PUT(req({ ...body, gasto_id: 9 }), ctx('1', '10'))).status).toBe(400)
+    expect(mp.listaCompraCompra.update).toHaveBeenCalledTimes(3)
   })
 
   it('actualiza la compra y recalcula la línea', async () => {

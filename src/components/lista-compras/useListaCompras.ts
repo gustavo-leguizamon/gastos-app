@@ -22,6 +22,8 @@ export interface CompraInput {
   fecha: string
   /** Lo que sobró del mes anterior: sin precio, no suma a lo gastado, admite 0. */
   remanente?: boolean
+  /** Gasto con el que se pagó; `null` = sin asociar. */
+  gasto_id?: number | null
 }
 
 export interface AltaItem {
