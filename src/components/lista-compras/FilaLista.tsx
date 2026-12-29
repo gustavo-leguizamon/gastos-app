@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
 import ButtonBase from '@mui/material/ButtonBase'
@@ -446,6 +446,11 @@ function ComprasDetalle({
             {c.remanente
               ? ' · sobrante del mes anterior'
               : c.precio_unitario != null ? ` × ${fmtARS(aPrecioBase(c.precio_unitario, base))}${base ? `/${base}` : ''}` : ' · sin precio'}
+            {c.gasto && (
+              <Typography component="span" variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+                Gasto: {c.gasto.descripcion}
+              </Typography>
+            )}
           </Typography>
           <IconButton size="small" onClick={() => onEditar(c)} aria-label="Editar compra"><EditIcon fontSize="small" /></IconButton>
           <IconButton size="small" onClick={() => onBorrar(c)} aria-label="Borrar compra"><DeleteIcon fontSize="small" /></IconButton>
@@ -709,6 +714,31 @@ function FilaCompacta({ item, unidades, rubros, onCrearUnidad, onCrearRubro, onC
   )
 }
 
-export default function FilaLista(props: Props) {
-  return props.compacta ? <FilaCompacta {...props} /> : <FilaEscritorio {...props} />
+/**
+ * Fila de la lista. Cada una tiene varios campos, botones y tooltips, y un mes ronda las 150: montarlas
+ * todas juntas traba la página. Por eso la fila completa se monta recién cuando está por entrar en
+ * pantalla (antes ocupa su lugar con el nombre, que el "buscar en la página" del navegador encuentra)
+ * y queda montada. `oculta` = no coincide con la búsqueda o el filtro.
+ */
+function FilaLista({ oculta, ...props }: Props & { oculta?: boolean }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [montada, setMontada] = useState(false)
+  useEffect(() => {
+    if (montada || !ref.current) return
+    if (typeof IntersectionObserver === 'undefined') { setMontada(true); return }
+    const obs = new IntersectionObserver(
+      (entradas) => { if (entradas.some((e) => e.isIntersecting)) setMontada(true) },
+      { rootMargin: '600px 0px' },
+    )
+    obs.observe(ref.current)
+    return () => obs.disconnect()
+  }, [montada])
+
+  return (
+    <div ref={ref} style={{ display: oculta ? 'none' : undefined, minHeight: montada ? undefined : props.compacta ? 400 : 90 }}>
+      {!montada ? props.item.nombre : props.compacta ? <FilaCompacta {...props} /> : <FilaEscritorio {...props} />}
+    </div>
+  )
 }
+
+export default memo(FilaLista)

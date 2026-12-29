@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 vi.mock('@/lib/db', () => ({
   prisma: {
+    gasto: { findUnique: vi.fn() },
     listaCompraItem: { findUnique: vi.fn(), update: vi.fn(), findMany: vi.fn() },
     listaCompraCompra: { count: vi.fn(), create: vi.fn(), findMany: vi.fn() },
   },
@@ -50,7 +51,20 @@ describe('POST /api/lista-compras/[id]/compras', () => {
   it('sobrante del mes anterior: se guarda marcado, sin precio y admite 0', async () => {
     const res = await POST(req({ cantidad: 0, precio_unitario: 500, fecha: '2026-12-01', remanente: true }), ctx('1'))
     expect(res.status).toBe(201)
-    expect(mp.listaCompraCompra.create.mock.calls[0][0].data).toEqual({ itemId: 1, cantidad: 0, precioUnitario: null, fecha: '2026-12-01', remanente: true })
+    expect(mp.listaCompraCompra.create.mock.calls[0][0].data).toEqual({ itemId: 1, cantidad: 0, precioUnitario: null, fecha: '2026-12-01', remanente: true, gastoId: null })
+  })
+
+  it('asocia la compra al gasto; 400 sin crear nada si el gasto no existe', async () => {
+    mp.gasto.findUnique.mockResolvedValue(null)
+    expect((await POST(req({ ...body, gasto_id: 8 }), ctx('1'))).status).toBe(400)
+    expect(mp.listaCompraCompra.create).not.toHaveBeenCalled()
+
+    mp.listaCompraItem.findUnique.mockReset()
+      .mockResolvedValueOnce({ id: 1, articuloId: 7, cantidadComprada: 0, precioUnitario: null })
+      .mockResolvedValueOnce(lineaCompleta)
+    mp.gasto.findUnique.mockResolvedValue({ id: 8 })
+    expect((await POST(req({ ...body, gasto_id: 8 }), ctx('1'))).status).toBe(201)
+    expect(mp.listaCompraCompra.create.mock.calls[0][0].data.gastoId).toBe(8)
   })
 
   it('404 si la línea no existe', async () => {

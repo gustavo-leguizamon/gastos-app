@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Autocomplete from '@mui/material/Autocomplete'
 import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
@@ -15,7 +15,6 @@ import DialogContent from '@mui/material/DialogContent'
 import DialogTitle from '@mui/material/DialogTitle'
 import Fab from '@mui/material/Fab'
 import Grid from '@mui/material/Grid'
-import InputAdornment from '@mui/material/InputAdornment'
 import IconButton from '@mui/material/IconButton'
 import Tooltip from '@mui/material/Tooltip'
 import Typography from '@mui/material/Typography'
@@ -27,16 +26,15 @@ import ChevronRightIcon from '@mui/icons-material/ChevronRight'
 import ContentCopyIcon from '@mui/icons-material/ContentCopy'
 import ExpandLessIcon from '@mui/icons-material/ExpandLess'
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
-import ClearIcon from '@mui/icons-material/Clear'
 import CloseIcon from '@mui/icons-material/Close'
 import PhotoCameraIcon from '@mui/icons-material/PhotoCamera'
 import PlaylistAddIcon from '@mui/icons-material/PlaylistAdd'
-import SearchIcon from '@mui/icons-material/Search'
 import SettingsIcon from '@mui/icons-material/Settings'
 import toast from 'react-hot-toast'
 import TextField from '@/components/shared/AppTextField'
 import ConfirmDialog from '@/components/shared/ConfirmDialog'
 import { useGastosStore } from '@/store/gastosStore'
+import BuscadorLista from '@/components/lista-compras/BuscadorLista'
 import CatalogoAdminDialog from '@/components/lista-compras/CatalogoAdminDialog'
 import CampoCantidad from '@/components/lista-compras/CampoCantidad'
 import CatalogoSelect from '@/components/lista-compras/CatalogoSelect'
@@ -85,6 +83,11 @@ export default function ListaComprasPage() {
   const [compraDialog, setCompraDialog] = useState<{ item: ListaCompraItem; compra: ListaCompraCompra | null } | null>(null)
   const [compraABorrar, setCompraABorrar] = useState<{ item: ListaCompraItem; compra: ListaCompraCompra } | null>(null)
   const [sugerido, setSugerido] = useState<ArticuloCatalogo | null>(null)
+
+  // Estables: `FilaLista` está memoizada y una función nueva por render la haría re-renderizar siempre.
+  const registrarCompra = useCallback((item: ListaCompraItem) => setCompraDialog({ item, compra: null }), [])
+  const editarCompra = useCallback((item: ListaCompraItem, compra: ListaCompraCompra) => setCompraDialog({ item, compra }), [])
+  const pedirBorrarCompra = useCallback((item: ListaCompraItem, compra: ListaCompraCompra) => setCompraABorrar({ item, compra }), [])
 
   const prevMes = () => (mes === 1 ? setFiltros({ mes: 12, anio: anio - 1 }) : setFiltros({ mes: mes - 1 }))
   const nextMes = () => (mes === 12 ? setFiltros({ mes: 1, anio: anio + 1 }) : setFiltros({ mes: mes + 1 }))
@@ -143,11 +146,11 @@ export default function ListaComprasPage() {
   const gruposVista = useMemo(
     () => grupos.flatMap(([nombre, filas]) => {
       const visibles = filas.filter((i) => coincideEstado(i, filtroEstado) && (!buscando || coincideBusqueda(i, busqueda)))
-      return visibles.length ? [{ nombre, filas, visibles }] : []
+      return visibles.length ? [{ nombre, filas, visibles: new Set(visibles), resumen: totalesLista(filas) }] : []
     }),
     [grupos, busqueda, buscando, filtroEstado],
   )
-  const coincidencias = gruposVista.reduce((n, g) => n + g.visibles.length, 0)
+  const coincidencias = gruposVista.reduce((n, g) => n + g.visibles.size, 0)
 
   const elegir = (a: ArticuloCatalogo | null) => {
     setSugerido(a)
@@ -200,20 +203,20 @@ export default function ListaComprasPage() {
    * Alta en tanda de lo detectado en una imagen o cargado a mano; con precio (o `comprar`, en la carga
    * manual) también la registra como comprada.
    */
-  const importarDeImagen = async (nuevos: ImportItem[], fecha: string) => {
+  const importarDeImagen = async (nuevos: ImportItem[], fecha: string, gastoId: number | null) => {
     let agregados = 0
     let compras = 0
     for (const n of nuevos) {
       if (n.tipo === 'compra') {
         // El artículo ya está en el mes: se suma una compra con el precio y la fecha del ticket.
-        if (await guardarCompra(n.item_id, { cantidad: n.cantidad, precio_unitario: n.precio_unitario, fecha, remanente: n.remanente }, undefined, false)) compras++
+        if (await guardarCompra(n.item_id, { cantidad: n.cantidad, precio_unitario: n.precio_unitario, fecha, remanente: n.remanente, gasto_id: gastoId }, undefined, false)) compras++
         continue
       }
       // Un sobrante se da de alta pidiendo lo de siempre (`necesito`), no lo que sobró.
       const creada = await agregar({ nombre: n.nombre, unidad_id: n.unidad_id, rubro_id: n.rubro_id, cantidad: n.necesito ?? n.cantidad }, false)
       if (!creada) continue
       agregados++
-      if ((n.comprar || n.remanente || n.precio_unitario != null) && await guardarCompra(creada.id, { cantidad: n.cantidad, precio_unitario: n.precio_unitario, fecha, remanente: n.remanente }, undefined, false)) compras++
+      if ((n.comprar || n.remanente || n.precio_unitario != null) && await guardarCompra(creada.id, { cantidad: n.cantidad, precio_unitario: n.precio_unitario, fecha, remanente: n.remanente, gasto_id: gastoId }, undefined, false)) compras++
     }
     await recargarTodo()
     if (agregados + compras > 0) {
@@ -423,25 +426,7 @@ export default function ListaComprasPage() {
             </Tooltip>
           </Box>
 
-          <TextField
-            type="search"
-            size={compacta ? 'medium' : 'small'}
-            fullWidth
-            placeholder="Buscar artículo o rubro"
-            value={busqueda}
-            onChange={(e) => setBusqueda(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Escape') setBusqueda('') }}
-            inputProps={{ 'aria-label': 'Buscar artículo o rubro', autoComplete: 'off' }}
-            InputProps={{
-              startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment>,
-              endAdornment: buscando ? (
-                <InputAdornment position="end">
-                  <IconButton size="small" onClick={() => setBusqueda('')} aria-label="Limpiar búsqueda"><ClearIcon fontSize="small" /></IconButton>
-                </InputAdornment>
-              ) : undefined,
-            }}
-            sx={{ mb: 1 }}
-          />
+          <BuscadorLista onBuscar={setBusqueda} compacta={compacta} />
           {items.length > 0 && (
             <Box role="group" aria-label="Filtrar por estado" sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mb: 1.5 }}>
               {([
@@ -482,10 +467,9 @@ export default function ListaComprasPage() {
             </Typography>
           )}
 
-          {gruposVista.map(({ nombre: rubroNombre, filas, visibles }) => {
+          {gruposVista.map(({ nombre: rubroNombre, filas, visibles, resumen }) => {
             // Buscando o filtrando, los rubros con coincidencias se muestran desplegados aunque estén plegados.
             const plegado = !filtrando && colapsados.has(rubroNombre)
-            const resumen = totalesLista(filas)
             return (
             <Box key={rubroNombre} sx={{ mb: 1 }}>
               {/* Encabezado tocable: pliega el rubro y, plegado, sigue mostrando cuánto va. */}
@@ -500,26 +484,28 @@ export default function ListaComprasPage() {
                   <Typography variant="overline" color="text.secondary" fontWeight={700} noWrap>{rubroNombre}</Typography>
                 </Box>
                 <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: 'nowrap' }}>
-                  {filtrando ? `${visibles.length} de ${filas.length} · ` : ''}{resumen.comprados}/{resumen.items} comprados{plegado && resumen.estimado > 0 ? ` · ${fmtARS(resumen.estimado)}` : ''}
+                  {filtrando ? `${visibles.size} de ${filas.length} · ` : ''}{resumen.comprados}/{resumen.items} comprados{plegado && resumen.estimado > 0 ? ` · ${fmtARS(resumen.estimado)}` : ''}
                   {/* Las alertas se ven aunque el rubro esté plegado. */}
                   {resumen.excedidos > 0 && <Box component="span" sx={{ color: 'error.main', fontWeight: 700, ml: 1 }}>⚠ {resumen.excedidos} de más</Box>}
                   {resumen.parciales > 0 && <Box component="span" sx={{ color: 'warning.main', fontWeight: 700, ml: 1 }}>{resumen.parciales} por debajo</Box>}
                 </Typography>
               </ButtonBase>
               <Collapse in={!plegado} unmountOnExit>
-              {visibles.map((i) => (
+              {/* Las que no coinciden se ocultan en vez de desmontarse: volver a mostrarlas no cuesta nada. */}
+              {filas.map((i) => (
                 <FilaLista
                   key={i.id}
                   item={i}
+                  oculta={!visibles.has(i)}
                   unidades={unidades}
                   rubros={rubros}
                   onCrearUnidad={crearUnidad}
                   onCrearRubro={crearRubro}
                   onCambiar={cambiar}
                   onEliminar={setAQuitar}
-                  onRegistrarCompra={(it) => setCompraDialog({ item: it, compra: null })}
-                  onEditarCompra={(it, compra) => setCompraDialog({ item: it, compra })}
-                  onBorrarCompra={(it, compra) => setCompraABorrar({ item: it, compra })}
+                  onRegistrarCompra={registrarCompra}
+                  onEditarCompra={editarCompra}
+                  onBorrarCompra={pedirBorrarCompra}
                   compacta={compacta}
                 />
               ))}

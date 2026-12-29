@@ -1,7 +1,7 @@
 'use client'
 
-import { useEffect, useState } from 'react'
-import { GridColDef, GridSortModel } from '@mui/x-data-grid'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { GridColDef, GridRenderCellParams, GridSortModel } from '@mui/x-data-grid'
 import AppDataGrid from '@/components/shared/AppDataGrid'
 import Box from '@mui/material/Box'
 import Typography from '@mui/material/Typography'
@@ -157,6 +157,24 @@ const badgeSx = {
   boxShadow: 1,
 }
 
+/**
+ * Contenido de una celda, memoizado por fila. El DataGrid re-renderiza todas sus celdas ante cualquier
+ * cambio (filtrar, desplegar, tildar), y las nuestras son caras: varios botones y tooltips por gasto.
+ */
+const Celda = memo(
+  function Celda({ render, params }: { render: NonNullable<GridColDef['renderCell']>; params: GridRenderCellParams }) {
+    return <>{render(params)}</>
+  },
+  (a, b) => a.render === b.render && a.params.row === b.params.row && a.params.value === b.params.value,
+)
+
+/** Envuelve en `Celda` el `renderCell` de cada columna. */
+const memoizarCeldas = (columnas: GridColDef[]): GridColDef[] =>
+  columnas.map((c) => {
+    const render = c.renderCell
+    return render ? { ...c, renderCell: (params) => <Celda render={render} params={params} /> } : c
+  })
+
 interface Props {
   filtros: FiltrosGastos
   refreshKey: number
@@ -170,7 +188,7 @@ interface Props {
   onDeleted: () => void
 }
 
-export default function GastosTable({ filtros, refreshKey, estadoPago, busqueda, fecha, categoriaIds, etiquetaIds, tarjetaIds, onEdit, onDeleted }: Props) {
+function GastosTable({ filtros, refreshKey, estadoPago, busqueda, fecha, categoriaIds, etiquetaIds, tarjetaIds, onEdit, onDeleted }: Props) {
   const triggerResumenRefresh = useGastosStore(s => s.triggerResumenRefresh)
   const triggerRefresh = useGastosStore(s => s.triggerRefresh)
   const [gastos, setGastos] = useState<Gasto[]>([])
@@ -188,6 +206,7 @@ export default function GastosTable({ filtros, refreshKey, estadoPago, busqueda,
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set())
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false)
   const [tarjetaIconos, setTarjetaIconos] = useState<Record<number, string>>({})
+  const filasRef = useRef(new WeakMap<Gasto, any>())
   const [exportAnchor, setExportAnchor] = useState<HTMLElement | null>(null)
 
   const sortGastos = (rows: Gasto[]) => {
@@ -351,7 +370,10 @@ export default function GastosTable({ filtros, refreshKey, estadoPago, busqueda,
   const d = new Date()
   const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 
-  const selectColumn: GridColDef = {
+  // Columnas y filas estables: el contenido de una celda se re-renderiza sólo si cambió el objeto de su
+  // fila (ver `Celda`). Por eso las celdas leen `_expandido`/`_seleccionado` de la fila (ver `filaDeGasto`) y no
+  // del estado: usar `expandedIds` o `selectedIds` acá adentro mostraría datos viejos.
+  const selectColumn = useMemo((): GridColDef => ({
     field: '_select',
     headerName: '',
     width: 50,
@@ -362,15 +384,15 @@ export default function GastosTable({ filtros, refreshKey, estadoPago, busqueda,
       return (
         <Checkbox
           size="small"
-          checked={selectedIds.has(row.id)}
+          checked={!!row._seleccionado}
           onChange={() => toggleSelect(row.id)}
           onClick={(e) => e.stopPropagation()}
         />
       )
     },
-  }
+  }), [])
 
-  const columns: GridColDef[] = [
+  const columns = useMemo((): GridColDef[] => memoizarCeldas([
     {
       field: '_expand',
       headerName: '',
@@ -381,7 +403,7 @@ export default function GastosTable({ filtros, refreshKey, estadoPago, busqueda,
       renderCell: ({ row }) => {
         if (row._type === 'item' || row._type === 'items_total') return null
         const hasItems = (row.items?.length ?? 0) > 0
-        const expanded = expandedIds.has(row.id)
+        const expanded = !!row._expandido
         return (
           <Box sx={{ display: 'flex', alignItems: 'center' }}>
             {row.confirmado === false && (
@@ -694,7 +716,10 @@ export default function GastosTable({ filtros, refreshKey, estadoPago, busqueda,
         )
       },
     },
-  ]
+    // Los handlers que usan las celdas sólo tocan setters y acciones del store, que no cambian.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  ]), [today, tarjetaIconos, onEdit])
+  const columnasConSeleccion = useMemo(() => [...memoizarCeldas([selectColumn]), ...columns], [selectColumn, columns])
 
   const gridSx = {
     '& .row-subitem': {
@@ -771,11 +796,22 @@ export default function GastosTable({ filtros, refreshKey, estadoPago, busqueda,
 
   const groupEntries = Object.values(groups)
 
+  /** Fila de la grilla de un gasto: el mismo objeto mientras no cambien el gasto, su despliegue ni su selección. */
+  const filaDeGasto = (g: Gasto) => {
+    const _expandido = expandedIds.has(g.id)
+    const _seleccionado = selectedIds.has(g.id)
+    const previa = filasRef.current.get(g)
+    if (previa && previa._expandido === _expandido && previa._seleccionado === _seleccionado) return previa
+    const fila = { ...g, _type: 'gasto', _expandido, _seleccionado }
+    filasRef.current.set(g, fila)
+    return fila
+  }
+
   // Construir filas planas con sub-items inyectados cuando están expandidos (para DataGrid)
   const buildFlatRows = (gastoRows: Gasto[]) => {
     const result: any[] = []
     for (const g of gastoRows) {
-      result.push({ ...g, _type: 'gasto' })
+      result.push(filaDeGasto(g))
       if (expandedIds.has(g.id) && g.items?.length) {
         const sortedItems = [...g.items].sort((a, b) => {
           if (a.incluye_en_vencimiento !== b.incluye_en_vencimiento) {
@@ -1162,7 +1198,7 @@ export default function GastosTable({ filtros, refreshKey, estadoPago, busqueda,
               ) : (
                 <AppDataGrid
                   rows={buildFlatRows(sortGastos(rows))}
-                  columns={selectionMode ? [selectColumn, ...columns] : columns}
+                  columns={selectionMode ? columnasConSeleccion : columns}
                   autoHeight
                   hideFooter
                   sortingMode="server"
@@ -1294,3 +1330,6 @@ export default function GastosTable({ filtros, refreshKey, estadoPago, busqueda,
     </>
   )
 }
+
+// Memoizado: buscar o abrir un diálogo re-renderiza la página, no este bloque.
+export default memo(GastosTable)

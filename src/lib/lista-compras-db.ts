@@ -44,10 +44,19 @@ export async function resolveArticulo(
   }
 }
 
-/** Lo que `toItemResponse` necesita de una línea: su artículo (con unidad y rubro) y sus compras por fecha. */
+/** Lo que `toItemResponse` necesita de una línea: su artículo (con unidad y rubro) y sus compras por fecha (con su gasto). */
 export const INCLUDE_ITEM = {
   articulo: { include: { unidad: true, rubro: true } },
-  compras: { orderBy: [{ fecha: 'asc' as const }, { id: 'asc' as const }] },
+  compras: {
+    orderBy: [{ fecha: 'asc' as const }, { id: 'asc' as const }],
+    include: { gasto: { select: { id: true, concepto: { select: { nombre: true } } } } },
+  },
+}
+
+/** ¿Se puede guardar este `gastoId`? Sin gasto siempre; con uno, sólo si existe. */
+export async function gastoAsociable(db: any, gastoId: number | null | undefined): Promise<boolean> {
+  if (gastoId == null) return true
+  return (await db.gasto.findUnique({ where: { id: gastoId }, select: { id: true } })) != null
 }
 
 /**
@@ -65,34 +74,39 @@ export async function recalcularLinea(db: any, itemId: number): Promise<void> {
   })
 }
 
+/** Línea del histórico con el precio que tuvo ese mes. */
+export type LineaConPrecio = LineaHistorial & { precioUnitario: number | null }
+
 /**
  * Histórico para medir el consumo de los artículos dados: sus líneas hasta `mes`/`anio` inclusive
  * (el sobrante cargado este mes cierra el mes pasado), cada una con sus compras (hacen falta todas: sin
  * compras, lo llevado a mano es el sobrante; ver `remanenteDeLinea`).
- * Una sola query para toda la lista; agrupado por artículo.
+ * Una sola query para toda la lista; agrupado por artículo. Trae también el precio, así la referencia
+ * (`referenciaDe`) sale de las mismas filas. `articulos` es el filtro de Prisma que elige los artículos:
+ * por relación (`{ articulo: { items: { some } } }`) no hace falta esperar a tener los ids.
  */
 export async function historialConsumo(
   db: any,
-  articuloIds: number[],
+  articulos: Record<string, unknown>,
   mes: number,
   anio: number,
-): Promise<Map<number, LineaHistorial[]>> {
-  const out = new Map<number, LineaHistorial[]>()
-  if (!articuloIds.length) return out
+): Promise<Map<number, LineaConPrecio[]>> {
+  const out = new Map<number, LineaConPrecio[]>()
   const filas = await db.listaCompraItem.findMany({
-    where: { articuloId: { in: articuloIds }, OR: [...antesDe(mes, anio).OR, { anio, mes }] },
+    where: { ...articulos, OR: [...antesDe(mes, anio).OR, { anio, mes }] },
     select: {
       articuloId: true,
       mes: true,
       anio: true,
       cantidad: true,
+      precioUnitario: true,
       cantidadComprada: true,
       compras: { select: { cantidad: true, remanente: true } },
     },
   })
   for (const f of filas) {
     const lista = out.get(f.articuloId) ?? []
-    lista.push(lineaHistorial(f))
+    lista.push({ ...lineaHistorial(f), precioUnitario: f.precioUnitario })
     out.set(f.articuloId, lista)
   }
   return out
@@ -107,7 +121,7 @@ export async function cargarItemResponse(db: any, id: number): Promise<ItemRespo
     select: { cantidad: true, precioUnitario: true, mes: true, anio: true },
   })
   const periodo = { mes: fila.mes, anio: fila.anio }
-  const consumo = await historialConsumo(db, [fila.articuloId], fila.mes, fila.anio)
+  const consumo = await historialConsumo(db, { articuloId: fila.articuloId }, fila.mes, fila.anio)
   return toItemResponse(fila, referenciaDe(historico, periodo), consumoDeArticulo(consumo.get(fila.articuloId) ?? [], periodo))
 }
 

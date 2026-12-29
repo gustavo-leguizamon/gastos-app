@@ -63,15 +63,17 @@ export interface CompraBody {
   fecha: string
   /** Lo que sobró del mes anterior (no es una compra): sin precio y admite 0. */
   remanente: boolean
+  /** Gasto con el que se pagó. Ausente = no vino en el body (al editar no se toca); null = sin asociar. */
+  gastoId?: number | null
 }
 
 /**
- * Alta/edición de una compra: `{ cantidad > 0, precio_unitario?, fecha, remanente? }`. La fecha la
+ * Alta/edición de una compra: `{ cantidad > 0, precio_unitario?, fecha, remanente?, gasto_id? }`. La fecha la
  * manda el cliente (fecha local, no la UTC del server) y es obligatoria.
  *
  * Con `remanente: true` (lo que sobró del mes anterior) la cantidad puede ser **0** —"no sobró
  * nada" es un dato, y distinto de no haberlo cargado— y el precio se descarta: ya se pagó el mes
- * pasado, no es plata de este mes.
+ * pasado, no es plata de este mes. Por lo mismo, un sobrante nunca queda asociado a un gasto.
  */
 export function parseCompraBody(body: any): CompraBody | null {
   if (!body || typeof body !== 'object') return null
@@ -81,7 +83,12 @@ export function parseCompraBody(body: any): CompraBody | null {
   const precioUnitario = remanente ? null : parsePrecio(body.precio_unitario)
   if (precioUnitario === undefined) return null
   if (!fechaValida(body.fecha)) return null
-  return { cantidad, precioUnitario, fecha: body.fecha, remanente }
+  const out: CompraBody = { cantidad, precioUnitario, fecha: body.fecha, remanente }
+  if (remanente) return { ...out, gastoId: null }
+  if (body.gasto_id === undefined) return out
+  const gastoId = body.gasto_id === null ? null : parseId(body.gasto_id)
+  if (gastoId === undefined) return null
+  return { ...out, gastoId }
 }
 
 export interface CompraResponse {
@@ -91,10 +98,19 @@ export interface CompraResponse {
   fecha: string
   /** Lo que sobró del mes anterior (ver `CompraBody.remanente`). */
   remanente: boolean
+  /** Gasto con el que se pagó, o `null` si no se asoció a ninguno. */
+  gasto: { id: number; descripcion: string } | null
 }
 
 export function toCompraResponse(row: any): CompraResponse {
-  return { id: row.id, cantidad: row.cantidad, precio_unitario: row.precioUnitario ?? null, fecha: row.fecha, remanente: !!row.remanente }
+  return {
+    id: row.id,
+    cantidad: row.cantidad,
+    precio_unitario: row.precioUnitario ?? null,
+    fecha: row.fecha,
+    remanente: !!row.remanente,
+    gasto: row.gasto ? { id: row.gasto.id, descripcion: row.gasto.concepto?.nombre ?? '' } : null,
+  }
 }
 
 /**

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
-import { cargarItemResponse, recalcularLinea } from '@/lib/lista-compras-db'
+import { cargarItemResponse, gastoAsociable, recalcularLinea } from '@/lib/lista-compras-db'
 import { parseCompraBody } from '@/lib/lista-compras-compute'
 
 function ids(params: { id: string; compraId: string }) {
@@ -9,7 +9,7 @@ function ids(params: { id: string; compraId: string }) {
   return Number.isInteger(id) && id > 0 && Number.isInteger(compraId) && compraId > 0 ? { id, compraId } : null
 }
 
-/** Edita una compra y recalcula la línea. 404 si la compra no es de esa línea. */
+/** Edita una compra y recalcula la línea. 404 si la compra no es de esa línea. Sin `gasto_id` en el body, la asociación no se toca. */
 export async function PUT(req: NextRequest, { params }: { params: { id: string; compraId: string } }) {
   const parsed = ids(params)
   if (!parsed) return NextResponse.json({ error: 'Id inválido' }, { status: 400 })
@@ -18,6 +18,8 @@ export async function PUT(req: NextRequest, { params }: { params: { id: string; 
 
   const compra = await prisma.listaCompraCompra.findFirst({ where: { id: parsed.compraId, itemId: parsed.id } })
   if (!compra) return NextResponse.json({ error: 'No encontrado' }, { status: 404 })
+
+  if (!(await gastoAsociable(prisma, data.gastoId))) return NextResponse.json({ error: 'El gasto no existe' }, { status: 400 })
 
   await prisma.listaCompraCompra.update({ where: { id: parsed.compraId }, data })
   await recalcularLinea(prisma, parsed.id)
